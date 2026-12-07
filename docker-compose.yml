@@ -1,0 +1,127 @@
+# Messagi API on a VPS:  cp .env.example .env  (fill it in)  then  docker compose up -d --build
+# Caddy terminates HTTPS for API_DOMAIN (certificates are automatic: point the DNS A record at
+# this server first). The web app runs on Cloudflare and calls https://API_DOMAIN directly.
+name: messagi
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: messagi
+      POSTGRES_USER: messagi
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U messagi -d messagi"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: .
+    restart: unless-stopped
+    environment:
+      MESSAGI_DB_URL: jdbc:postgresql://postgres:5432/messagi
+      MESSAGI_DB_USERNAME: messagi
+      MESSAGI_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      REDIS_HOST: redis
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      # The web app (Cloudflare): email links point there, and only it may call the API.
+      APP_WEB_BASE_URL: ${WEB_APP_URL:?set WEB_APP_URL in .env}
+      APP_ALLOWED_ORIGINS: ${WEB_APP_URL}
+      AUTH_COOKIE_SECURE: "true"
+      AUTH_COOKIE_SAME_SITE: ${AUTH_COOKIE_SAME_SITE:-Strict}
+      FORWARD_HEADERS_STRATEGY: native
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:?set MAIL_FROM in .env}
+      # Attachments on a persistent volume, served through signed links.
+      STORAGE_PROVIDER: local
+      STORAGE_LOCAL_DIRECTORY: /data/uploads
+      API_PUBLIC_URL: https://${API_DOMAIN:?set API_DOMAIN in .env}
+      # Calls: STUN/TURN on this server (coturn below).
+      CALLS_STUN_URLS: stun:${API_DOMAIN}:3478
+      CALLS_TURN_URLS: turn:${API_DOMAIN}:3478?transport=udp,turn:${API_DOMAIN}:3478?transport=tcp
+      CALLS_TURN_SECRET: ${TURN_SECRET:?set TURN_SECRET in .env}
+      # No public API explorer in production.
+      SPRINGDOC_APIDOCS_ENABLED: "false"
+      SPRINGDOC_SWAGGERUI_ENABLED: "false"
+    volumes:
+      - uploads:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      API_DOMAIN: ${API_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - backend
+
+  # STUN/TURN relay for calls between browsers that can't reach each other directly.
+  # Open 3478 (udp+tcp) and 49160-49200/udp in the VPS firewall.
+  coturn:
+    image: coturn/coturn:latest
+    restart: unless-stopped
+    command:
+      - -n
+      - --log-file=stdout
+      - --no-cli
+      - --fingerprint
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SECRET}
+      - --realm=${API_DOMAIN}
+      - --listening-port=3478
+      - --min-port=49160
+      - --max-port=49200
+      - --external-ip=${VPS_PUBLIC_IP:?set VPS_PUBLIC_IP in .env}
+      - --no-tls
+      - --no-dtls
+      - --no-multicast-peers
+      # Never relay into private networks.
+      - --denied-peer-ip=0.0.0.0-0.255.255.255
+      - --denied-peer-ip=10.0.0.0-10.255.255.255
+      - --denied-peer-ip=100.64.0.0-100.127.255.255
+      - --denied-peer-ip=127.0.0.0-127.255.255.255
+      - --denied-peer-ip=169.254.0.0-169.254.255.255
+      - --denied-peer-ip=172.16.0.0-172.31.255.255
+      - --denied-peer-ip=192.168.0.0-192.168.255.255
+      - --denied-peer-ip=::1
+      - --denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+      - --denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "49160-49200:49160-49200/udp"
+
+volumes:
+  postgres-data:
+  redis-data:
+  uploads:
+  caddy-data:
+  caddy-config:

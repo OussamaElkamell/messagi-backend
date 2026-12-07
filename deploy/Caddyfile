@@ -1,0 +1,20 @@
+# HTTPS for the Messagi API. Certificates are obtained automatically for {$API_DOMAIN}.
+{$API_DOMAIN} {
+	encode zstd gzip
+
+	# The API, the WebSocket (/ws) and the health check. Nothing else is exposed.
+	@api path /api/* /ws /actuator/health*
+	handle @api {
+		reverse_proxy backend:8080
+	}
+	handle {
+		respond 404
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}
