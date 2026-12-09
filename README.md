@@ -27,17 +27,59 @@ Requirements: a Linux server with Docker and the Compose plugin, a domain you co
    git clone https://github.com/OussamaElkamell/messagi-backend.git && cd messagi-backend
    cp .env.example .env && nano .env      # every value is documented in the file
    ```
-4. **Start.**
+4. **Start** (the first time, or let the CI/CD pipeline do it).
    ```bash
    docker compose up -d --build
    docker compose logs -f backend          # wait for "Started MessengerApplication"
    curl https://api.messagi.example/actuator/health
    ```
    Flyway creates and migrates the database on startup. Caddy obtains the HTTPS certificate.
-5. **Update** after pushing changes: `git pull && docker compose up -d --build backend`.
+5. **Updates** deploy automatically from GitHub Actions once [CI/CD](#cicd) is set up. By hand:
+   `git pull && docker compose up -d --build backend`.
 
 Data lives in Docker volumes: `postgres-data` (database), `uploads` (attachments), `redis-data`.
 Back up the first two, e.g. `docker compose exec postgres pg_dump -U messagi messagi > backup.sql`.
+
+## CI/CD
+
+[`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) runs on GitHub Actions:
+
+| When | What |
+|---|---|
+| Every push and pull request | Full test suite against PostgreSQL and Redis |
+| Push to `main`, tests green | Docker image built and published to `ghcr.io/oussamaelkamell/messagi-backend` (tags: commit SHA and `latest`) |
+| Then | Deploy to the VPS over SSH: pull that image, restart, wait for it to be healthy, roll back to the previous version if not, then check `https://API_DOMAIN/actuator/health` |
+
+Deploys run one at a time. Database migrations run automatically when the new version starts.
+
+### One-time setup
+
+1. **On the VPS**, as the user GitHub will connect as (must be allowed to run `docker`):
+   ```bash
+   git clone https://github.com/OussamaElkamell/messagi-backend.git ~/messagi-backend
+   cd ~/messagi-backend && cp .env.example .env && nano .env
+   ssh-keygen -t ed25519 -N "" -f ~/.ssh/messagi_deploy -C "github-deploy"
+   cat ~/.ssh/messagi_deploy.pub >> ~/.ssh/authorized_keys
+   cat ~/.ssh/messagi_deploy          # → secret VPS_SSH_KEY (then delete this file)
+   ssh-keyscan -H localhost           # host key, for VPS_KNOWN_HOSTS (replace "localhost" by the public host name)
+   ```
+   If the repository is private, the VPS also needs read access to pull it: add a
+   [deploy key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys)
+   and clone with the `git@github.com:` URL instead.
+2. **In GitHub** → Settings → Secrets and variables → Actions:
+   - Secrets: `VPS_HOST` (IP or host name), `VPS_USER`, `VPS_SSH_KEY` (the private key above),
+     `VPS_KNOWN_HOSTS` (the `ssh-keyscan` output; recommended, pins the server's identity).
+   - Variables: `API_DOMAIN` (e.g. `api.messagi.example`; deploys are skipped until it is set),
+     optionally `DEPLOY_PATH` (default `messagi-backend`, relative to the user's home) and `VPS_PORT` (default 22).
+3. Optional: Settings → Environments → `production` → add required reviewers to approve each deploy.
+
+The workflow signs the VPS in to the registry with a short-lived token for each deploy, so the
+image can stay private. To deploy by hand instead: `./deploy/deploy.sh <tag>` on the VPS (needs a
+`docker login ghcr.io` with a token that can read packages, or `docker compose up -d --build` to
+build from source).
+
+Never edit tracked files on the VPS: each deploy resets the clone to the deployed commit
+(`.env` and the data volumes are untouched).
 
 ## Run locally
 

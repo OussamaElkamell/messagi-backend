@@ -40,3 +40,6 @@ build/
 ### Local data ###
 data/
 .dev-accounts.local
+
+### Deploy state on the server ###
+.deploy-tag

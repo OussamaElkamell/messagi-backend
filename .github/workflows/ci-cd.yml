@@ -1,0 +1,164 @@
+# Backend CI/CD.
+#  - Every push and pull request: run the full test suite (PostgreSQL + Redis as services).
+#  - Push to main, tests green: build the Docker image, publish it to GitHub Container Registry,
+#    then deploy it to the VPS over SSH (health-checked, with automatic rollback).
+# One-time setup (secrets, variables, VPS): see "CI/CD" in README.md.
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Registry names must be lowercase.
+  IMAGE: ghcr.io/oussamaelkamell/messagi-backend
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: messagi_test
+          POSTGRES_USER: messagi
+          POSTGRES_PASSWORD: ci-only-password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U messagi -d messagi_test"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      MESSAGI_TEST_DB_URL: jdbc:postgresql://localhost:5432/messagi_test
+      MESSAGI_DB_USERNAME: messagi
+      MESSAGI_DB_PASSWORD: ci-only-password
+      REDIS_HOST: localhost
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - name: Run tests
+        run: |
+          # Throwaway signing key for this run only.
+          export JWT_SECRET="$(openssl rand -base64 48)"
+          ./mvnw -B -ntp verify
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: target/surefire-reports/
+          retention-days: 7
+
+  image:
+    name: Build and publish image
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy to VPS
+    needs: image
+    # Skipped until the deployment is configured (repository variable API_DOMAIN).
+    if: vars.API_DOMAIN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Add protection rules (required reviewers...) under Settings > Environments > production.
+    environment:
+      name: production
+      url: https://${{ vars.API_DOMAIN }}
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          HOST: ${{ secrets.VPS_HOST }}
+          PORT: ${{ vars.VPS_PORT || '22' }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          if [ -n "$KNOWN_HOSTS" ]; then
+            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            echo "::warning::VPS_KNOWN_HOSTS is not set: trusting the host key seen now (set it to pin the server's key)."
+            ssh-keyscan -p "$PORT" -H "$HOST" > ~/.ssh/known_hosts 2>/dev/null
+          fi
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Deploy
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+          USER: ${{ secrets.VPS_USER }}
+          PORT: ${{ vars.VPS_PORT || '22' }}
+          # The clone on the VPS: absolute, or relative to the SSH user's home.
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || 'messagi-backend' }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Update the compose/Caddy files, sign in to the registry for this pull only, deploy this commit's image.
+          ssh -i ~/.ssh/deploy_key -p "$PORT" -o BatchMode=yes "$USER@$HOST" bash -s -- \
+            "$DEPLOY_PATH" "$GITHUB_SHA" "$IMAGE" "$REGISTRY_USER" <<SCRIPT
+          set -euo pipefail
+          cd "\$1"
+          git fetch --quiet origin main
+          git reset --quiet --hard "\$2"
+          printf '%s' '$REGISTRY_TOKEN' | docker login ghcr.io -u "\$4" --password-stdin >/dev/null
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          BACKEND_IMAGE="\$3" ./deploy/deploy.sh "\$2"
+          SCRIPT
+
+      - name: Check the public endpoint
+        env:
+          API_DOMAIN: ${{ vars.API_DOMAIN }}
+        run: |
+          for i in $(seq 1 20); do
+            if curl -fsS "https://$API_DOMAIN/actuator/health" | grep -q '"UP"'; then echo "API is up"; exit 0; fi
+            sleep 5
+          done
+          echo "::error::https://$API_DOMAIN/actuator/health did not report UP"
+          exit 1

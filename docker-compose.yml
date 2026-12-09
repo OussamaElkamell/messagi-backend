@@ -1,4 +1,5 @@
-# Messagi API on a VPS:  cp .env.example .env  (fill it in)  then  docker compose up -d --build
+# Messagi API on a VPS:  cp .env.example .env  (fill it in)  then  ./deploy/deploy.sh latest
+# (or let GitHub Actions deploy every push to main: see "CI/CD" in README.md)
 # Caddy terminates HTTPS for API_DOMAIN (certificates are automatic: point the DNS A record at
 # this server first). The web app runs on Cloudflare and calls https://API_DOMAIN directly.
 name: messagi
@@ -32,6 +33,9 @@ services:
       retries: 20
 
   backend:
+    # CI publishes the image and deploy/deploy.sh picks the tag. `docker compose up -d --build`
+    # still builds it here from source if you prefer.
+    image: ${BACKEND_IMAGE:-ghcr.io/oussamaelkamell/messagi-backend}:${BACKEND_TAG:-latest}
     build: .
     restart: unless-stopped
     environment:

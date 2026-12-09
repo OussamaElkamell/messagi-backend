@@ -1,5 +1,5 @@
 # All environment-specific values come from environment variables. For local development
-# they are read from backend/.env (git-ignored); see ../.env.example for every variable.
+# they are read from .env (git-ignored); see .env.example for every variable.
 spring:
   application:
     name: universal-messenger
