@@ -61,8 +61,10 @@ Deploys run one at a time. Database migrations run automatically when the new ve
    ssh-keygen -t ed25519 -N "" -f ~/.ssh/messagi_deploy -C "github-deploy"
    cat ~/.ssh/messagi_deploy.pub >> ~/.ssh/authorized_keys
    cat ~/.ssh/messagi_deploy          # → secret VPS_SSH_KEY (then delete this file)
-   ssh-keyscan -H localhost           # host key, for VPS_KNOWN_HOSTS (replace "localhost" by the public host name)
    ```
+   For `VPS_KNOWN_HOSTS`, run `ssh-keyscan <VPS_HOST>` **from your own computer**, using exactly
+   the value you put in `VPS_HOST`, and check its fingerprint against the one the server reports
+   (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the VPS).
    If the repository is private, the VPS also needs read access to pull it: add a
    [deploy key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys)
    and clone with the `git@github.com:` URL instead.
