@@ -1,18 +1,17 @@
-# syntax=docker/dockerfile:1
 FROM eclipse-temurin:17-jdk AS build
 WORKDIR /src
 COPY .mvn .mvn
 COPY mvnw pom.xml ./
-RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q dependency:go-offline
+RUN ./mvnw -B -q dependency:go-offline
 COPY src src
-RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q package -DskipTests \
+RUN ./mvnw -B -q package -DskipTests \
     && java -Djarmode=tools -jar target/messenger-*.jar extract --layers --launcher --destination /app
 
 FROM eclipse-temurin:17-jre
 RUN groupadd --system app && useradd --system --gid app app \
     && mkdir -p /data/uploads && chown -R app:app /data
-# Uploaded files (STORAGE_PROVIDER=local): mount a volume here.
-VOLUME /data
+# Uploaded files (STORAGE_PROVIDER=local) go in /data/uploads: mount a volume at /data
+# (docker-compose does; on Railway, attach a volume at /data). No VOLUME line: Railway rejects it.
 WORKDIR /app
 COPY --from=build /app/dependencies/ ./
 COPY --from=build /app/spring-boot-loader/ ./
