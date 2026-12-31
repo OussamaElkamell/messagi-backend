@@ -70,8 +70,7 @@ Deploys run one at a time. Database migrations run automatically when the new ve
      `VPS_KNOWN_HOSTS` (recommended, pins the server's identity): the output of
      `ssh-keyscan <VPS_HOST>` run **from your own computer** with exactly the value of `VPS_HOST`.
      Compare its fingerprint with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the VPS.
-   - Repository variables: `API_DOMAIN` (e.g. `api.messagi.example`; deploys are skipped until it is set),
-     optionally `DEPLOY_PATH` (default `messagi-backend`, relative to the user's home) and `VPS_PORT` (default 22).
+   - Optional repository variables: `DEPLOY_PATH` (default `messagi-backend`, relative to the user's home) and `VPS_PORT` (default 22).
 3. Optional: Settings → Environments → `production` → add required reviewers to approve each deploy.
 
 The workflow signs the VPS in to the registry with a short-lived token for each deploy, so the

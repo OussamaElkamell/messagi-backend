@@ -98,14 +98,11 @@ jobs:
   deploy:
     name: Deploy to VPS
     needs: image
-    # Skipped until the deployment is configured (repository variable API_DOMAIN).
-    if: vars.API_DOMAIN != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Add protection rules (required reviewers...) under Settings > Environments > production.
     environment:
       name: production
-      url: https://${{ vars.API_DOMAIN }}
     concurrency:
       group: deploy-production
       cancel-in-progress: false
@@ -114,6 +111,29 @@ jobs:
       packages: read
     steps:
       - uses: actions/checkout@v4
+      - name: Check the settings
+        id: settings
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          BACKEND_ENV: ${{ secrets.BACKEND_ENV }}
+          API_DOMAIN: ${{ vars.API_DOMAIN }}
+        run: |
+          missing=""
+          for name in VPS_HOST VPS_USER VPS_SSH_KEY; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          # The API's host name comes from BACKEND_ENV; the API_DOMAIN variable is only a fallback.
+          domain="$(printf '%s\n' "$BACKEND_ENV" | tr -d '\r' | sed -n 's/^API_DOMAIN=//p' | tail -1)"
+          domain="${domain:-$API_DOMAIN}"
+          [ -n "$domain" ] || missing="$missing BACKEND_ENV(with an API_DOMAIN line)"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing in Settings > Secrets and variables > Actions > Secrets:$missing"
+            exit 1
+          fi
+          echo "domain=$domain" >> "$GITHUB_OUTPUT"
+
       - name: Configure SSH
         env:
           SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
@@ -171,7 +191,7 @@ jobs:
 
       - name: Check the public endpoint
         env:
-          API_DOMAIN: ${{ vars.API_DOMAIN }}
+          API_DOMAIN: ${{ steps.settings.outputs.domain }}
         run: |
           for i in $(seq 1 20); do
             if curl -fsS "https://$API_DOMAIN/actuator/health" | grep -q '"UP"'; then echo "API is up"; exit 0; fi
