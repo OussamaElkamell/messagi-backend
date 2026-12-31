@@ -109,11 +109,14 @@ public class InvitationService {
                 .filter(i -> i.isUsable(Instant.now()))
                 .orElseThrow(InvitationService::invalid);
         Organization org = organizations.load(invitation.getOrganizationId());
-        String inviter = invitation.getInvitedByUserId() == null ? null
+        return new InvitationPreview(org.getName(), invitation.getEmail(), invitation.getRole(),
+                inviterName(invitation), invitation.getExpiresAt());
+    }
+
+    private String inviterName(Invitation invitation) {
+        return invitation.getInvitedByUserId() == null ? null
                 : users.getSummaries(List.of(invitation.getInvitedByUserId())).values().stream()
                         .map(UserSummary::displayName).findFirst().orElse(null);
-        return new InvitationPreview(org.getName(), invitation.getEmail(), invitation.getRole(), inviter,
-                invitation.getExpiresAt());
     }
 
     /**
@@ -126,6 +129,37 @@ public class InvitationService {
         Invitation invitation = invitations.findByTokenHashForUpdate(Tokens.sha256Hex(rawToken))
                 .filter(i -> i.isUsable(now))
                 .orElseThrow(InvitationService::invalid);
+        return join(invitation, userId, now);
+    }
+
+    /**
+     * Invitations waiting for this person, so they can join without going back to the email.
+     * Empty until their address is verified: before that, anyone could have signed up with it.
+     */
+    @Transactional(readOnly = true)
+    public List<MyInvitation> listForUser(UUID userId) {
+        UserAccount user = users.getAccount(userId);
+        if (!user.emailVerified()) {
+            return List.of();
+        }
+        return invitations.findUsableByEmail(user.email().toLowerCase(Locale.ROOT), Instant.now()).stream()
+                .map(i -> new MyInvitation(i.getId(), organizations.load(i.getOrganizationId()).getName(), i.getRole(),
+                        inviterName(i), i.getExpiresAt()))
+                .toList();
+    }
+
+    /** Accepts one of {@link #listForUser}. Someone else's invitation looks like one that doesn't exist. */
+    @Transactional
+    public OrganizationView acceptOwn(UUID invitationId, UUID userId) {
+        Instant now = Instant.now();
+        String address = users.getAccount(userId).email();
+        Invitation invitation = invitations.findByIdForUpdate(invitationId)
+                .filter(i -> i.isUsable(now) && i.getEmail().equalsIgnoreCase(address))
+                .orElseThrow(InvitationService::invalid);
+        return join(invitation, userId, now);
+    }
+
+    private OrganizationView join(Invitation invitation, UUID userId, Instant now) {
         UserAccount user = users.getAccount(userId);
         if (!user.email().equalsIgnoreCase(invitation.getEmail())) {
             throw ApiException.forbidden("invitation_email_mismatch",
@@ -152,6 +186,10 @@ public class InvitationService {
         static InvitationView of(Invitation i) {
             return new InvitationView(i.getId(), i.getEmail(), i.getRole(), i.getExpiresAt(), i.getCreatedAt());
         }
+    }
+
+    public record MyInvitation(UUID id, String organizationName, OrganizationRole role, String invitedBy,
+            Instant expiresAt) {
     }
 
     public record InvitationPreview(String organizationName, String email, OrganizationRole role, String invitedBy,

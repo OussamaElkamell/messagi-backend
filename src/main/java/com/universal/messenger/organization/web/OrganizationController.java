@@ -4,6 +4,7 @@ import com.universal.messenger.organization.OrganizationRole;
 import com.universal.messenger.organization.internal.InvitationService;
 import com.universal.messenger.organization.internal.InvitationService.InvitationPreview;
 import com.universal.messenger.organization.internal.InvitationService.InvitationView;
+import com.universal.messenger.organization.internal.InvitationService.MyInvitation;
 import com.universal.messenger.organization.internal.MemberService;
 import com.universal.messenger.organization.internal.MemberService.MemberView;
 import com.universal.messenger.organization.internal.OrganizationService;
@@ -134,6 +135,18 @@ class OrganizationController {
     @Operation(summary = "Accept an invitation as the signed-in, verified invitee")
     ApiResponse<OrganizationView> acceptInvitation(AuthUser user, @PathVariable String token) {
         return ApiResponse.of(invitations.accept(token, user.id()));
+    }
+
+    @GetMapping("/users/me/invitations")
+    @Operation(summary = "Invitations waiting for the current user (empty until their email is verified)")
+    ApiResponse<List<MyInvitation>> myInvitations(AuthUser user) {
+        return ApiResponse.of(invitations.listForUser(user.id()));
+    }
+
+    @PostMapping("/users/me/invitations/{invitationId}/accept")
+    @Operation(summary = "Accept one of the current user's invitations")
+    ApiResponse<OrganizationView> acceptMyInvitation(AuthUser user, @PathVariable UUID invitationId) {
+        return ApiResponse.of(invitations.acceptOwn(invitationId, user.id()));
     }
 
     record CreateOrganizationRequest(

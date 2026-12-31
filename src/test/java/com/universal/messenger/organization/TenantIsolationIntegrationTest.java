@@ -115,6 +115,47 @@ class TenantIsolationIntegrationTest extends IntegrationTest {
     }
 
     @Test
+    void anInvitedPersonFindsTheirInvitationOnceTheirEmailIsVerified() throws Exception {
+        Session owner = register("Owner");
+        UUID org = createOrg(owner, "Northwind");
+        UUID deleted = createOrg(owner, "Closed");
+        Session agent = register("Agent");
+        Session stranger = register("Stranger");
+        invite(org, agent.email(), "AGENT", owner.userId());
+        invite(deleted, agent.email(), "AGENT", owner.userId());
+        mvc.perform(delete("/api/v1/organizations/" + deleted).header("Authorization", owner.bearer()))
+                .andExpect(status().isNoContent());
+        UUID id = jdbc.queryForObject("select id from organization_invitations where organization_id = ?", UUID.class, org);
+        String mine = "/api/v1/users/me/invitations";
+        String accept = mine + "/" + id + "/accept";
+
+        // Nothing is revealed or accepted before the address is proven.
+        mvc.perform(get(mine)).andExpect(status().isUnauthorized());
+        mvc.perform(get(mine).header("Authorization", agent.bearer()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(0));
+        mvc.perform(post(accept).header("Authorization", agent.bearer()))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("email_not_verified"));
+
+        verifyEmailOf(agent);
+        verifyEmailOf(stranger);
+        mvc.perform(get(mine).header("Authorization", agent.bearer()))
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].id").value(id.toString()))
+                .andExpect(jsonPath("$.data[0].organizationName").value("Northwind"));
+
+        // Someone else neither sees it nor can use its id.
+        mvc.perform(get(mine).header("Authorization", stranger.bearer())).andExpect(jsonPath("$.data.length()").value(0));
+        mvc.perform(post(accept).header("Authorization", stranger.bearer())).andExpect(status().isNotFound());
+
+        mvc.perform(post(accept).header("Authorization", agent.bearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(org.toString()))
+                .andExpect(jsonPath("$.data.myRole").value("AGENT"));
+        mvc.perform(get(mine).header("Authorization", agent.bearer())).andExpect(jsonPath("$.data.length()").value(0));
+        mvc.perform(post(accept).header("Authorization", agent.bearer())).andExpect(status().isNotFound());
+    }
+
+    @Test
     void roleHierarchyIsEnforced() throws Exception {
         Session owner = register("Owner");
         UUID org = createOrg(owner, "Initech");
