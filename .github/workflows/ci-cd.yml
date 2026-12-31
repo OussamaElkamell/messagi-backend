@@ -113,6 +113,7 @@ jobs:
       contents: read
       packages: read
     steps:
+      - uses: actions/checkout@v4
       - name: Configure SSH
         env:
           SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
@@ -130,26 +131,42 @@ jobs:
           fi
           chmod 600 ~/.ssh/known_hosts
 
+      - name: Send the files to the server
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+          USER: ${{ secrets.VPS_USER }}
+          PORT: ${{ vars.VPS_PORT || '22' }}
+          # Folder on the VPS, created if missing: absolute, or relative to the SSH user's home.
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || 'messagi-backend' }}
+          # The whole .env (see .env.example). When unset, the .env already on the server is kept.
+          BACKEND_ENV: ${{ secrets.BACKEND_ENV }}
+        run: |
+          mkdir bundle
+          cp -r docker-compose.yml deploy bundle/
+          if [ -n "$BACKEND_ENV" ]; then
+            (umask 077 && printf '%s\n' "$BACKEND_ENV" | tr -d '\r' > bundle/.env)
+          fi
+          # --overwrite keeps the Caddyfile's inode, so the running Caddy sees the new content.
+          tar -C bundle -cz . | ssh -i ~/.ssh/deploy_key -p "$PORT" -o BatchMode=yes "$USER@$HOST" \
+            "mkdir -p '$DEPLOY_PATH' && tar -xz --overwrite --no-same-owner -C '$DEPLOY_PATH' && '$DEPLOY_PATH/deploy/preflight.sh'"
+
       - name: Deploy
         env:
           HOST: ${{ secrets.VPS_HOST }}
           USER: ${{ secrets.VPS_USER }}
           PORT: ${{ vars.VPS_PORT || '22' }}
-          # The clone on the VPS: absolute, or relative to the SSH user's home.
           DEPLOY_PATH: ${{ vars.DEPLOY_PATH || 'messagi-backend' }}
           REGISTRY_USER: ${{ github.actor }}
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Update the compose/Caddy files, sign in to the registry for this pull only, deploy this commit's image.
+          # Sign in to the registry for this pull only, then deploy this commit's image.
           ssh -i ~/.ssh/deploy_key -p "$PORT" -o BatchMode=yes "$USER@$HOST" bash -s -- \
             "$DEPLOY_PATH" "$GITHUB_SHA" "$IMAGE" "$REGISTRY_USER" <<SCRIPT
           set -euo pipefail
           cd "\$1"
-          git fetch --quiet origin main
-          git reset --quiet --hard "\$2"
           printf '%s' '$REGISTRY_TOKEN' | docker login ghcr.io -u "\$4" --password-stdin >/dev/null
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
-          BACKEND_IMAGE="\$3" ./deploy/deploy.sh "\$2"
+          BACKEND_IMAGE="\$3" ./deploy/deploy.sh "\$2" </dev/null
           SCRIPT
 
       - name: Check the public endpoint

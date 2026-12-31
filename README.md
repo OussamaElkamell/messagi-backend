@@ -56,24 +56,21 @@ Deploys run one at a time. Database migrations run automatically when the new ve
 
 ### One-time setup
 
-1. **On the VPS**, as the user GitHub will connect as (must be allowed to run `docker`):
+1. **On the VPS**: install Docker, let the user GitHub connects as run it
+   (`sudo usermod -aG docker <user>`), and authorize a deploy key:
    ```bash
-   git clone https://github.com/OussamaElkamell/messagi-backend.git ~/messagi-backend
-   cd ~/messagi-backend && cp .env.example .env && nano .env
    ssh-keygen -t ed25519 -N "" -f ~/.ssh/messagi_deploy -C "github-deploy"
    cat ~/.ssh/messagi_deploy.pub >> ~/.ssh/authorized_keys
    cat ~/.ssh/messagi_deploy          # → secret VPS_SSH_KEY (then delete this file)
    ```
-   For `VPS_KNOWN_HOSTS`, run `ssh-keyscan <VPS_HOST>` **from your own computer**, using exactly
-   the value you put in `VPS_HOST`, and check its fingerprint against the one the server reports
-   (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the VPS).
-   If the repository is private, the VPS also needs read access to pull it: add a
-   [deploy key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys)
-   and clone with the `git@github.com:` URL instead.
+   Nothing to clone or copy: each deploy sends the files it needs.
 2. **In GitHub** → Settings → Secrets and variables → Actions:
    - Secrets: `VPS_HOST` (IP or host name), `VPS_USER`, `VPS_SSH_KEY` (the private key above),
-     `VPS_KNOWN_HOSTS` (the `ssh-keyscan` output; recommended, pins the server's identity).
-   - Variables: `API_DOMAIN` (e.g. `api.messagi.example`; deploys are skipped until it is set),
+     `BACKEND_ENV` (the full content of the production `.env`, based on `.env.example`), and
+     `VPS_KNOWN_HOSTS` (recommended, pins the server's identity): the output of
+     `ssh-keyscan <VPS_HOST>` run **from your own computer** with exactly the value of `VPS_HOST`.
+     Compare its fingerprint with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the VPS.
+   - Repository variables: `API_DOMAIN` (e.g. `api.messagi.example`; deploys are skipped until it is set),
      optionally `DEPLOY_PATH` (default `messagi-backend`, relative to the user's home) and `VPS_PORT` (default 22).
 3. Optional: Settings → Environments → `production` → add required reviewers to approve each deploy.
 
@@ -82,8 +79,10 @@ image can stay private. To deploy by hand instead: `./deploy/deploy.sh <tag>` on
 `docker login ghcr.io` with a token that can read packages, or `docker compose up -d --build` to
 build from source).
 
-Never edit tracked files on the VPS: each deploy resets the clone to the deployed commit
-(`.env` and the data volumes are untouched).
+Don't edit files on the VPS: each deploy overwrites them, `.env` included when `BACKEND_ENV` is
+set. To change a setting, update the secret and run the workflow. Data volumes are untouched.
+Keep a copy of `BACKEND_ENV` somewhere safe (GitHub never shows a secret again), and don't change
+`POSTGRES_PASSWORD` after the first deploy: the database keeps the original one.
 
 ## Run locally
 
