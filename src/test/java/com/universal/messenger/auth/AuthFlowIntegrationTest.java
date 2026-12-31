@@ -152,18 +152,33 @@ class AuthFlowIntegrationTest extends IntegrationTest {
     }
 
     @Test
-    void emailVerificationTokenWorksOnce() throws Exception {
+    void openingTheVerificationLinkAgainStillReportsSuccess() throws Exception {
         Session s = register("Heidi");
         String token = issueUserToken(s.userId(), "EMAIL_VERIFICATION");
-        mvc.perform(post("/api/v1/auth/verify-email").contentType(MediaType.APPLICATION_JSON)
-                        .content(toJson(Map.of("token", token))))
-                .andExpect(status().isOk());
+        openVerificationLink(token).andExpect(status().isOk());
         mvc.perform(get("/api/v1/users/me").header("Authorization", s.bearer()))
                 .andExpect(jsonPath("$.data.emailVerified").value(true));
-        mvc.perform(post("/api/v1/auth/verify-email").contentType(MediaType.APPLICATION_JSON)
-                        .content(toJson(Map.of("token", token))))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("invalid_token"));
+        openVerificationLink(token).andExpect(status().isOk());
+    }
+
+    @Test
+    void onlyTheLatestUnexpiredVerificationLinkConfirmsAnAddress() throws Exception {
+        Session s = register("Heidi");
+        String replaced = issueUserToken(s.userId(), "EMAIL_VERIFICATION");
+        String latest = issueUserToken(s.userId(), "EMAIL_VERIFICATION");
+        jdbc.update("update user_tokens set expires_at = now() - interval '1 minute' where token_hash = ?",
+                com.universal.messenger.shared.security.Tokens.sha256Hex(latest));
+        for (String token : java.util.List.of(replaced, latest, "unknown")) {
+            openVerificationLink(token).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("invalid_token"));
+        }
+        mvc.perform(get("/api/v1/users/me").header("Authorization", s.bearer()))
+                .andExpect(jsonPath("$.data.emailVerified").value(false));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions openVerificationLink(String token) throws Exception {
+        return mvc.perform(post("/api/v1/auth/verify-email").contentType(MediaType.APPLICATION_JSON)
+                .content(toJson(Map.of("token", token))));
     }
 
     @Test

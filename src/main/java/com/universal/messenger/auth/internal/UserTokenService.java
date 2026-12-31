@@ -4,6 +4,7 @@ import com.universal.messenger.shared.error.ApiException;
 import com.universal.messenger.shared.security.Tokens;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -26,6 +27,12 @@ class UserTokenService {
         String raw = Tokens.generate();
         tokens.save(new UserToken(userId, purpose, Tokens.sha256Hex(raw), now.plus(ttl)));
         return raw;
+    }
+
+    /** Whose token this is, used and expired ones included. Locks it, so concurrent uses queue up. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    Optional<UUID> lockOwner(String raw, UserToken.Purpose purpose) {
+        return tokens.findForUpdate(Tokens.sha256Hex(raw), purpose).map(UserToken::getUserId);
     }
 
     /** Validates and burns a token, returning the user it belongs to. */

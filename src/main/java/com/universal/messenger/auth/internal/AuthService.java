@@ -134,8 +134,17 @@ public class AuthService {
         caller.ifPresent(u -> revocations.denyToken(u.tokenId(), u.tokenExpiresAt()));
     }
 
+    /**
+     * Opening the link again (a reload, or a mail scanner that opened it first) succeeds once the
+     * address is confirmed: that changes nothing and signs nobody in.
+     */
     @Transactional
     public void verifyEmail(String rawToken) {
+        boolean alreadyVerified = userTokens.lockOwner(rawToken, UserToken.Purpose.EMAIL_VERIFICATION)
+                .map(users::getAccount).map(UserAccount::emailVerified).orElse(false);
+        if (alreadyVerified) {
+            return;
+        }
         UUID userId = userTokens.consume(rawToken, UserToken.Purpose.EMAIL_VERIFICATION);
         users.markEmailVerified(userId);
         events.publishEvent(AuditEvent.ofUser(userId, "user.email_verified"));
