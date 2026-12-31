@@ -93,7 +93,8 @@ services:
   # STUN/TURN relay for calls between browsers that can't reach each other directly.
   # Open 3478 (udp+tcp) and 49160-49200/udp in the VPS firewall.
   coturn:
-    image: coturn/coturn:latest
+    # A fixed version: a new one can drop an option used below, and coturn then refuses to start.
+    image: coturn/coturn:4.19.2-r0
     restart: unless-stopped
     command:
       - -n
@@ -108,7 +109,6 @@ services:
       - --max-port=49200
       - --external-ip=${VPS_PUBLIC_IP:?set VPS_PUBLIC_IP in .env}
       - --no-tls
-      - --no-dtls
       - --no-multicast-peers
       # Never relay into private networks.
       - --denied-peer-ip=0.0.0.0-0.255.255.255

@@ -46,6 +46,11 @@ if wait_healthy; then
   docker image ls "$BACKEND_IMAGE" --format '{{.Tag}}' | while read -r old; do
     case "$old" in "$TAG"|"$PREVIOUS"|latest|"<none>") ;; *) docker image rm "$BACKEND_IMAGE:$old" >/dev/null 2>&1 || true ;; esac
   done
+  # Messages work without the call relay, so this doesn't fail the deploy, but calls between networks would.
+  if [ "$(docker inspect -f '{{.State.Status}} {{.RestartCount}}' "$(docker compose ps -aq coturn)" 2>/dev/null)" != "running 0" ]; then
+    echo "::warning::The call relay (coturn) isn't running properly: calls only work on one Wi-Fi. Its last logs:"
+    docker compose logs --tail=15 coturn || true
+  fi
   echo "✓ Deployed $TAG"
   exit 0
 fi
