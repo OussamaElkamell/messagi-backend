@@ -1,0 +1,18 @@
+# Added on a server where another project's Caddy already owns ports 80 and 443 (deploy/mode.sh
+# decides). Messagi's Caddy then publishes no port: the other Caddy handles HTTPS and forwards
+# API_DOMAIN to http://messagi-api over its own network. Only Messagi's Caddy joins that network,
+# so the databases and the backend of both projects stay isolated from each other.
+services:
+  caddy:
+    ports: !reset []
+    volumes:
+      - ./deploy/Caddyfile.shared:/etc/caddy/Caddyfile:ro
+    networks:
+      default:
+      edge:
+        aliases: [messagi-api]
+
+networks:
+  edge:
+    name: ${EDGE_NETWORK:-seov-prod_internal}
+    external: true

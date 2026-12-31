@@ -47,6 +47,18 @@ jobs:
       REDIS_HOST: localhost
     steps:
       - uses: actions/checkout@v4
+      - name: Validate the deployment files
+        run: |
+          export WEB_APP_URL=https://w.test MAIL_FROM=a@b.test API_DOMAIN=api.test VPS_PUBLIC_IP=192.0.2.1
+          export POSTGRES_PASSWORD=x JWT_SECRET=x TURN_SECRET=x
+          docker compose -f docker-compose.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.shared.yml config --format json > shared.json
+          jq -e '.services.caddy | (.ports // [] | length == 0) and (.networks.edge.aliases == ["messagi-api"])
+            and ([.volumes[] | select(.target == "/etc/caddy/Caddyfile")] | length == 1 and (.[0].source | endswith("Caddyfile.shared")))' shared.json
+          for file in Caddyfile Caddyfile.shared; do
+            docker run --rm -e API_DOMAIN -v "$PWD/deploy/$file:/etc/caddy/Caddyfile:ro" caddy:2-alpine \
+              caddy validate --config /etc/caddy/Caddyfile
+          done
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -162,7 +174,7 @@ jobs:
           BACKEND_ENV: ${{ secrets.BACKEND_ENV }}
         run: |
           mkdir bundle
-          cp -r docker-compose.yml deploy bundle/
+          cp -r docker-compose.yml docker-compose.shared.yml deploy bundle/
           if [ -n "$BACKEND_ENV" ]; then
             (umask 077 && printf '%s\n' "$BACKEND_ENV" | tr -d '\r' > bundle/.env)
           fi

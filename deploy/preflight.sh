@@ -14,10 +14,14 @@ docker compose version >/dev/null 2>&1 || fail "The Docker Compose plugin is mis
 for name in API_DOMAIN VPS_PUBLIC_IP WEB_APP_URL POSTGRES_PASSWORD JWT_SECRET TURN_SECRET MAIL_FROM; do
   grep -Eq "^$name=.+" .env || fail "$name is empty or missing in BACKEND_ENV."
 done
+. deploy/mode.sh
 docker compose config --quiet || fail "The configuration is not valid (see the message above)."
 
-# Ports 80 and 443 must be free, unless Messagi's own Caddy is the one using them.
-if [ -z "$(docker compose ps -q --status running caddy 2>/dev/null)" ]; then
+# Ports 80 and 443 must be free, unless Messagi's own Caddy is the one using them or another
+# project's Caddy forwards to it.
+if [ -n "$SHARED" ]; then
+  echo "Another Caddy handles HTTPS here: Messagi joins $EDGE_NETWORK as messagi-api."
+elif [ -z "$(docker compose ps -q --status running caddy 2>/dev/null)" ]; then
   for port in 80 443; do
     if [ -n "$(ss -Htln "sport = :$port" 2>/dev/null)" ]; then
       echo "Containers running on this server:"

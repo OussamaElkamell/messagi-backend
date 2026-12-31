@@ -10,6 +10,7 @@ set -euo pipefail
 TAG="${1:?usage: deploy/deploy.sh <image-tag>}"
 cd "$(dirname "$0")/.."
 export BACKEND_IMAGE="${BACKEND_IMAGE:-ghcr.io/oussamaelkamell/messagi-backend}"
+. deploy/mode.sh
 STATE_FILE=.deploy-tag
 PREVIOUS="$(cat "$STATE_FILE" 2>/dev/null || true)"
 
@@ -40,8 +41,11 @@ if wait_healthy; then
   echo "$TAG" > "$STATE_FILE"
   # Pick up Caddyfile changes without dropping connections.
   docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1 || true
-  # Old images (unused for a week) go; the running and recent ones stay for rollbacks.
-  docker image prune -af --filter "until=168h" >/dev/null 2>&1 || true
+  # Remove old Messagi images except this one and the previous one (rollback). Never a global
+  # prune: other projects share this server. Images in use are refused by docker, not removed.
+  docker image ls "$BACKEND_IMAGE" --format '{{.Tag}}' | while read -r old; do
+    case "$old" in "$TAG"|"$PREVIOUS"|latest|"<none>") ;; *) docker image rm "$BACKEND_IMAGE:$old" >/dev/null 2>&1 || true ;; esac
+  done
   echo "✓ Deployed $TAG"
   exit 0
 fi

@@ -42,6 +42,19 @@ pointing to it: a domain you control, or the free one your provider assigns (e.g
 Data lives in Docker volumes: `postgres-data` (database), `uploads` (attachments), `redis-data`.
 Back up the first two, e.g. `docker compose exec postgres pg_dump -U messagi messagi > backup.sql`.
 
+### Sharing the server with another project
+
+If another project's Caddy already owns ports 80 and 443, Messagi runs behind it. Deploys detect this
+when the Docker network `EDGE_NETWORK` (default `seov-prod_internal`) exists: Messagi's Caddy then
+publishes no port and answers as `messagi-api` on that network. Add this to the other Caddyfile and
+restart that Caddy:
+
+```
+vps-xxxx.vps.ovh.net {
+	reverse_proxy messagi-api:80
+}
+```
+
 ## CI/CD
 
 [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) runs on GitHub Actions:

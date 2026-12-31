@@ -38,6 +38,8 @@ services:
     image: ${BACKEND_IMAGE:-ghcr.io/oussamaelkamell/messagi-backend}:${BACKEND_TAG:-latest}
     build: .
     restart: unless-stopped
+    # The JVM sizes its heap from this (75%), instead of from the whole server's memory.
+    mem_limit: ${BACKEND_MEMORY:-1g}
     environment:
       MESSAGI_DB_URL: jdbc:postgresql://postgres:5432/messagi
       MESSAGI_DB_USERNAME: messagi

@@ -1,0 +1,27 @@
+# Messagi's Caddy behind another Caddy that terminates HTTPS (see docker-compose.shared.yml).
+{
+	auto_https off
+	servers {
+		# Only the front Caddy can reach this one: keep the visitor address it reports.
+		trusted_proxies static private_ranges
+	}
+}
+
+:80 {
+	encode zstd gzip
+
+	@api path /api/* /ws /actuator/health*
+	handle @api {
+		reverse_proxy backend:8080
+	}
+	handle {
+		respond 404
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}
