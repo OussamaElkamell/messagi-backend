@@ -83,7 +83,7 @@ public class EmailService {
                 <!doctype html><html><body style="margin:0;background:#f6f7f9;font-family:Inter,Arial,sans-serif;color:#0f172a">
                 <table role="presentation" width="100%%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
                 <table role="presentation" width="480" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #e5e7eb;border-radius:14px">
-                <tr><td style="padding:24px 32px 0;font-size:24px;font-weight:800;letter-spacing:-0.5px;color:#0b1733">Messag<span style="color:#3b3af6">i</span></td></tr>
+                <tr><td style="padding:24px 32px 0;font-size:24px;font-weight:800;letter-spacing:-0.5px;color:#0f172a">Messag<span style="color:#2563eb">i</span></td></tr>
                 <tr><td style="padding:20px 32px 32px">
                 <p style="margin:0 0 16px;font-size:15px">%s</p>
                 <p style="margin:0 0 24px;font-size:15px;line-height:1.55">%s</p>
