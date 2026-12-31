@@ -37,6 +37,24 @@ class AuthFlowIntegrationTest extends IntegrationTest {
     }
 
     @Test
+    void visitorAddressFromTheWebAppIsBelievedOnlyWithTheSharedSecret() throws Exception {
+        assertThat(sessionIpAfterRegistering("test-proxy-secret")).isEqualTo("198.51.100.7");
+        assertThat(sessionIpAfterRegistering("wrong-secret")).isEqualTo("127.0.0.1");
+    }
+
+    private String sessionIpAfterRegistering(String secret) throws Exception {
+        String email = uniqueEmail("proxied");
+        MvcResult res = mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Web-Proxy-Secret", secret).header("X-Web-Client-IP", "198.51.100.7")
+                        .content(toJson(Map.of("email", email, "password", PASSWORD, "displayName", "P"))))
+                .andExpect(status().isCreated()).andReturn();
+        String token = body(res).get("data").get("accessToken").asString();
+        MvcResult sessions = mvc.perform(get("/api/v1/auth/sessions").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andReturn();
+        return body(sessions).get("data").get(0).get("ipAddress").asString();
+    }
+
+    @Test
     void duplicateEmailIsRejectedWithStableCode() throws Exception {
         Session s = register("Bob");
         mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON)

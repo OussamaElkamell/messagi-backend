@@ -24,8 +24,12 @@ public record AppProperties(
         @Valid @NotNull Invitations invitations,
         @Valid @NotNull Mail mail) {
 
-    /** Public URL of the web app, used to build links in emails. */
-    public record Web(@NotBlank String baseUrl) {
+    /**
+     * {@code baseUrl}: public URL of the web app, used to build links in emails.
+     * {@code proxySecret}: optional, shared with the web app, which relays sign-in requests
+     * and vouches for the visitor's IP address with it.
+     */
+    public record Web(@NotBlank String baseUrl, String proxySecret) {
     }
 
     /** Browser origins allowed to call the API with credentials (the dashboard app). */
@@ -36,9 +40,9 @@ public record AppProperties(
     }
 
     /**
-     * {@code cookieSameSite}: Strict when the web app and the API share a site (app.example.com +
-     * api.example.com, or one origin). None only if they are on unrelated domains (requires
-     * cookieSecure, and browsers that block third-party cookies will then refuse it).
+     * {@code cookieSameSite}: Strict, since the web app relays /auth from its own origin. None is
+     * only for a client on an unrelated domain calling /auth directly (requires cookieSecure, and
+     * browsers that block third-party cookies refuse it).
      */
     public record Auth(
             @NotNull Duration refreshTokenTtl,

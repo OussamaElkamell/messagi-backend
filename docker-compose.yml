@@ -47,6 +47,7 @@ services:
       # The web app (Cloudflare): email links point there, and only it may call the API.
       APP_WEB_BASE_URL: ${WEB_APP_URL:?set WEB_APP_URL in .env}
       APP_ALLOWED_ORIGINS: ${WEB_APP_URL}
+      WEB_PROXY_SECRET: ${WEB_PROXY_SECRET:-}
       AUTH_COOKIE_SECURE: "true"
       AUTH_COOKIE_SAME_SITE: ${AUTH_COOKIE_SAME_SITE:-Strict}
       FORWARD_HEADERS_STRATEGY: native

@@ -9,6 +9,8 @@ spring:
       database: 1
 
 app:
+  web:
+    proxy-secret: test-proxy-secret
   auth:
     cookie-secure: false
   cors:

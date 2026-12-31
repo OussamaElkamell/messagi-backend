@@ -16,11 +16,13 @@ Java 17 · Spring Boot 4 · Spring Modulith · PostgreSQL · Redis · Flyway · 
 
 ## Deploy on a VPS
 
-Requirements: a Linux server with Docker and the Compose plugin, a domain you control.
+Requirements: a Linux server with Docker and the Compose plugin, and a host name
+pointing to it: a domain you control, or the free one your provider assigns (e.g. `vps-xxxx.vps.ovh.net`).
 
-1. **DNS.** Create an `A` record for the API host (e.g. `api.messagi.example`) pointing to the VPS.
-   Serve the web app from a host on the same domain (e.g. `app.messagi.example`) so the sign-in
-   cookie stays first-party.
+1. **Host name.** With your own domain, create an `A` record (e.g. `api.messagi.example`) pointing to
+   the VPS. Without one, use the provider's host name as `API_DOMAIN`; there is nothing to set up.
+   The web app can be on any domain (e.g. `*.workers.dev`): it relays sign-in requests, so the
+   session cookie stays first-party.
 2. **Firewall.** Open `80/tcp`, `443/tcp+udp` (HTTPS), `3478/tcp+udp` and `49160-49200/udp` (calls).
 3. **Configure.**
    ```bash
