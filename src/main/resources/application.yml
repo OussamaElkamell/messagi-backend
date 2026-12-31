@@ -95,6 +95,11 @@ app:
     # Shared secret of the coturn server (static-auth-secret); TURN credentials are minted from it.
     turn-secret: ${CALLS_TURN_SECRET:}
     turn-credential-ttl: 6h
+  push:
+    # Messages read elsewhere within this time don't notify the user's other devices.
+    message-delay: 3s
+    # A ringing call's notification is repeated this often.
+    ring-interval: 12s
   attachments:
     max-size: 50MB
     max-image-size: 15MB

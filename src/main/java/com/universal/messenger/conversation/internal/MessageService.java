@@ -44,6 +44,7 @@ public class MessageService {
     private final AttachmentRepository attachments;
     private final ViewAssembler views;
     private final ConversationEvents events;
+    private final PushNotifier notifier;
     private final UserService users;
     private final RateLimiter rateLimiter;
     private final ObjectStorage storage;
@@ -51,7 +52,7 @@ public class MessageService {
 
     MessageService(ConversationGuard guard, ConversationLocks locks, ParticipantRepository participants,
             MessageRepository messages, AttachmentRepository attachments, ViewAssembler views, ConversationEvents events,
-            UserService users, RateLimiter rateLimiter, ObjectStorage storage, JsonMapper json) {
+            PushNotifier notifier, UserService users, RateLimiter rateLimiter, ObjectStorage storage, JsonMapper json) {
         this.guard = guard;
         this.locks = locks;
         this.participants = participants;
@@ -59,6 +60,7 @@ public class MessageService {
         this.attachments = attachments;
         this.views = views;
         this.events = events;
+        this.notifier = notifier;
         this.users = users;
         this.rateLimiter = rateLimiter;
         this.storage = storage;
@@ -138,6 +140,7 @@ public class MessageService {
 
         MessageView view = views.message(message);
         events.messageCreated(conversationId, view);
+        notifier.messageCreated(view);
         return new SendResult(view, true);
     }
 

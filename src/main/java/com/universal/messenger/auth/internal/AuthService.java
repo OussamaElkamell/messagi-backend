@@ -121,7 +121,7 @@ public class AuthService {
                 Tokens.sha256Hex(raw), now.plus(props.auth().refreshTokenTtl()), current.getSessionStartedAt(),
                 client.userAgent(), client.ipAddress()));
         current.markRotated(now, next.getId());
-        JwtService.AccessToken access = jwt.issue(user.id(), user.email());
+        JwtService.AccessToken access = jwt.issue(user.id(), user.email(), current.getFamilyId());
         return new AuthResult(access.value(), access.expiresAt(), user, raw, current.getFamilyId());
     }
 
@@ -203,7 +203,7 @@ public class AuthService {
         revocations.revokeIssuedBefore(caller.id(), now);
         events.publishEvent(AuditEvent.ofUser(caller.id(), "user.password_changed"));
         UserAccount user = users.getAccount(caller.id());
-        JwtService.AccessToken access = jwt.issue(user.id(), user.email());
+        JwtService.AccessToken access = jwt.issue(user.id(), user.email(), currentFamily);
         return new AuthResult(access.value(), access.expiresAt(), user, null, currentFamily);
     }
 
@@ -231,7 +231,7 @@ public class AuthService {
         UUID familyId = UUID.randomUUID();
         refreshTokens.save(new RefreshToken(user.id(), familyId, Tokens.sha256Hex(raw),
                 now.plus(props.auth().refreshTokenTtl()), now, client.userAgent(), client.ipAddress()));
-        JwtService.AccessToken access = jwt.issue(user.id(), user.email());
+        JwtService.AccessToken access = jwt.issue(user.id(), user.email(), familyId);
         return new AuthResult(access.value(), access.expiresAt(), user, raw, familyId);
     }
 

@@ -1,6 +1,7 @@
 package com.universal.messenger.auth.internal;
 
 import com.universal.messenger.shared.AppProperties;
+import com.universal.messenger.shared.security.AuthUser;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
@@ -33,10 +34,10 @@ class JwtService {
         this.encoder = NimbusJwtEncoder.withSecretKey(secretKey(config.secret())).build();
     }
 
-    AccessToken issue(UUID userId, String email) {
+    AccessToken issue(UUID userId, String email, UUID sessionId) {
         Instant now = Instant.now();
         Instant expiresAt = now.plus(config.accessTokenTtl());
-        JwtClaimsSet claims = JwtClaimsSet.builder()
+        JwtClaimsSet.Builder claims = JwtClaimsSet.builder()
                 .issuer(config.issuer())
                 .subject(userId.toString())
                 .issuedAt(now)
@@ -44,9 +45,11 @@ class JwtService {
                 .id(UUID.randomUUID().toString())
                 .claim("email", email)
                 .claim(TOKEN_TYPE_CLAIM, ACCESS_TOKEN_TYPE)
-                .claim(ISSUED_AT_MILLIS_CLAIM, now.toEpochMilli())
-                .build();
-        String token = encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+                .claim(ISSUED_AT_MILLIS_CLAIM, now.toEpochMilli());
+        if (sessionId != null) {
+            claims.claim(AuthUser.SESSION_CLAIM, sessionId.toString());
+        }
+        String token = encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims.build()))
                 .getTokenValue();
         return new AccessToken(token, expiresAt);
     }

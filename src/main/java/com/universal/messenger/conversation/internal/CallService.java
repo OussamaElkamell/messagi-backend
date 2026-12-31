@@ -54,6 +54,7 @@ public class CallService {
     private final UserService users;
     private final RealtimePublisher publisher;
     private final PresenceService presence;
+    private final PushNotifier notifier;
     private final CallProperties properties;
     private final TransactionTemplate tx;
     /** Active calls with a party offline, and since when (per instance; the sweep is idempotent). */
@@ -61,7 +62,7 @@ public class CallService {
 
     CallService(CallRepository calls, ConversationGuard guard, ConversationLocks locks, ParticipantRepository participants,
             MessageService messages, UserService users, RealtimePublisher publisher, PresenceService presence,
-            CallProperties properties, PlatformTransactionManager transactionManager) {
+            PushNotifier notifier, CallProperties properties, PlatformTransactionManager transactionManager) {
         this.calls = calls;
         this.guard = guard;
         this.locks = locks;
@@ -70,6 +71,7 @@ public class CallService {
         this.users = users;
         this.publisher = publisher;
         this.presence = presence;
+        this.notifier = notifier;
         this.properties = properties;
         this.tx = new TransactionTemplate(transactionManager);
     }
@@ -102,6 +104,7 @@ public class CallService {
         Call call = calls.saveAndFlush(new Call(conversation, userId, calleeId, kind, device));
         CallView view = view(call);
         announce(call, view);
+        notifier.ringing(view);
         return view;
     }
 
@@ -117,6 +120,7 @@ public class CallService {
         calls.saveAndFlush(call);
         CallView view = view(call);
         announce(call, view);
+        notifier.ringingEnded(view);
         return view;
     }
 
@@ -221,11 +225,15 @@ public class CallService {
     }
 
     private CallView finish(Call call, CallOutcome outcome, UUID by) {
+        boolean wasRinging = call.getStatus() == CallStatus.RINGING;
         call.end(outcome, by, Instant.now());
         calls.saveAndFlush(call);
         offlineSince.remove(call.getId());
         CallView view = view(call);
         announce(call, view);
+        if (wasRinging) {
+            notifier.ringingEnded(view);
+        }
         record(call, view);
         return view;
     }

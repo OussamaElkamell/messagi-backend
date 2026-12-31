@@ -2,8 +2,10 @@ package com.universal.messenger.auth.internal;
 
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -48,6 +50,12 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID
             """)
     int revokeAllForUserExcept(@Param("userId") UUID userId, @Param("reason") String reason,
             @Param("now") Instant now, @Param("keepFamily") UUID keepFamily);
+
+    @Query("""
+            select distinct t.familyId from RefreshToken t
+            where t.familyId in :families and t.revokedAt is null and t.expiresAt > :now
+            """)
+    Set<UUID> findActiveFamilies(@Param("families") Collection<UUID> families, @Param("now") Instant now);
 
     boolean existsByFamilyIdAndUserId(UUID familyId, UUID userId);
 }

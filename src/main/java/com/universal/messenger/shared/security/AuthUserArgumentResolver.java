@@ -43,8 +43,10 @@ public class AuthUserArgumentResolver implements HandlerMethodArgumentResolver {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth instanceof JwtAuthenticationToken token) {
             Jwt jwt = token.getToken();
+            String session = jwt.getClaimAsString(AuthUser.SESSION_CLAIM);
             return new AuthUser(UUID.fromString(jwt.getSubject()), jwt.getClaimAsString("email"),
-                    jwt.getId(), jwt.getExpiresAt());
+                    jwt.getId(), jwt.getExpiresAt(),
+                    session == null ? null : UUID.fromString(session));
         }
         return null;
     }

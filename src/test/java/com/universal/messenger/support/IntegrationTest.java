@@ -106,7 +106,7 @@ public abstract class IntegrationTest {
 
     public record Session(String accessToken, String refreshToken, UUID userId, String email) {
 
-        static Session from(MvcResult res, JsonMapper json) throws Exception {
+        public static Session from(MvcResult res, JsonMapper json) throws Exception {
             JsonNode data = json.readTree(res.getResponse().getContentAsString()).get("data");
             Cookie cookie = res.getResponse().getCookie("um_rt");
             return new Session(data.get("accessToken").asString(), cookie == null ? null : cookie.getValue(),
