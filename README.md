@@ -128,3 +128,8 @@ migration that already ran on a shared environment. Hibernate only validates the
   the WebSocket endpoint and the refresh-cookie checks.
 - Run a single backend instance with local attachment storage; for several instances switch to
   S3-compatible storage (`STORAGE_PROVIDER=s3`).
+
+## License
+
+Commercial software. Copyright (c) 2026 Synervy Technologies, all rights reserved. Created by Oussama Elkamel.
+Copying, modifying, hosting or reusing it requires a commercial license: see [LICENSE](LICENSE).

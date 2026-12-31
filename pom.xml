@@ -15,7 +15,10 @@
 	<description>Messagi backend API</description>
 	<url/>
 	<licenses>
-		<license/>
+		<license>
+			<name>Messagi Commercial License (see LICENSE), Copyright (c) 2026 Synervy Technologies</name>
+			<distribution>manual</distribution>
+		</license>
 	</licenses>
 	<developers>
 		<developer/>
