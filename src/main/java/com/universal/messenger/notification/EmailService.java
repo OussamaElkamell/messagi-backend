@@ -87,7 +87,7 @@ public class EmailService {
                 <tr><td style="padding:20px 32px 32px">
                 <p style="margin:0 0 16px;font-size:15px">%s</p>
                 <p style="margin:0 0 24px;font-size:15px;line-height:1.55">%s</p>
-                <a href="%s" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 18px;border-radius:10px">%s</a>
+                <a href="%s" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 24px;border-radius:999px">%s</a>
                 <p style="margin:24px 0 0;font-size:13px;color:#5b6475;line-height:1.5">%s</p>
                 </td></tr></table></td></tr></table></body></html>
                 """.formatted(HtmlUtils.htmlEscape(greeting), HtmlUtils.htmlEscape(body),
