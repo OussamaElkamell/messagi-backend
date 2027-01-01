@@ -195,6 +195,27 @@ class PushIntegrationTest extends IntegrationTest {
         nothingMore();
     }
 
+    @Test
+    void aGroupCallRingsUntilJoined() throws Exception {
+        UUID org = jdbc.queryForObject("select organization_id from conversations where id = ?", UUID.class, chat);
+        UUID group = id(send(alice, "/api/v1/organizations/" + org + "/conversations",
+                Map.of("type", "GROUP", "title", "Team", "userIds", List.of(bob.userId())), 201));
+        for (Sent left = sent.poll(800, TimeUnit.MILLISECONDS); left != null; left = sent.poll(800, TimeUnit.MILLISECONDS)) {
+            // "Alice created the group" may notify first
+        }
+        UUID call = id(send(alice, "/api/v1/conversations/" + group + "/group-calls", Map.of("kind", "VIDEO", "device", "alice-tab-0001"), 200));
+        for (int i = 0; i < 2; i++) {
+            JsonNode shown = json.readTree(phone.decrypt(next().body()));
+            assertThat(shown.get("type").asString()).isEqualTo("call");
+            assertThat(shown.get("title").asString()).isEqualTo("Team");
+            assertThat(shown.get("body").asString()).endsWith("started a video call");
+            assertThat(shown.get("tag").asString()).isEqualTo("group-call:" + call);
+        }
+        send(bob, "/api/v1/group-calls/" + call + "/join", Map.of("device", "bob-tab-00001"), 200);
+        assertThat(nextOfOtherType("call")).isEqualTo("call-closed");
+        nothingMore();
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private JsonNode send(Session who, String path, Object content, int expected) throws Exception {

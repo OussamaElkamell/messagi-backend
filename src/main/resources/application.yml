@@ -95,6 +95,9 @@ app:
     # Shared secret of the coturn server (static-auth-secret); TURN credentials are minted from it.
     turn-secret: ${CALLS_TURN_SECRET:}
     turn-credential-ttl: 6h
+    # People in one group call. Everyone sends to everyone, so each extra person costs all the others.
+    group-video-limit: 4
+    group-audio-limit: 8
   push:
     # Messages read elsewhere within this time don't notify the user's other devices.
     message-delay: 3s

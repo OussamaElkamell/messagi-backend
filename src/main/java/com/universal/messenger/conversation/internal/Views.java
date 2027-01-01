@@ -71,6 +71,21 @@ public final class Views {
             String sdpMid, Integer sdpMLineIndex) {
     }
 
+    /** One person's part in a group call. {@code device} is the opaque id of the tab they joined from. */
+    public record GroupCallMemberView(UserRef user, GroupCallState state, String device, Instant joinedAt) {
+    }
+
+    /** A group call; over once {@code endedAt} is set. Of two views, the one with the higher revision is newer. */
+    public record GroupCallView(UUID id, UUID conversationId, UUID organizationId, String title, CallKind kind,
+            CallOutcome outcome, UserRef starter, List<GroupCallMemberView> members, int maxPeople, long revision,
+            Instant createdAt, Instant answeredAt, Instant endedAt) {
+    }
+
+    /** Like {@link CallSignal}. {@code link} names the connection attempt, so leftovers of an earlier one are ignored. */
+    public record GroupCallSignal(UUID callId, UUID fromUserId, String fromDevice, String toDevice, String link, String type,
+            String sdp, String candidate, String sdpMid, Integer sdpMLineIndex) {
+    }
+
     /** What a browser passes to {@code new RTCPeerConnection({iceServers})}. */
     public record IceServer(List<String> urls, String username, String credential) {
     }

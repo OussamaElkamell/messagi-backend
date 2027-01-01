@@ -55,6 +55,7 @@ public class CallService {
     private final RealtimePublisher publisher;
     private final PresenceService presence;
     private final PushNotifier notifier;
+    private final GroupCallService groupCalls;
     private final CallProperties properties;
     private final TransactionTemplate tx;
     /** Active calls with a party offline, and since when (per instance; the sweep is idempotent). */
@@ -62,7 +63,7 @@ public class CallService {
 
     CallService(CallRepository calls, ConversationGuard guard, ConversationLocks locks, ParticipantRepository participants,
             MessageService messages, UserService users, RealtimePublisher publisher, PresenceService presence,
-            PushNotifier notifier, CallProperties properties, PlatformTransactionManager transactionManager) {
+            PushNotifier notifier, GroupCallService groupCalls, CallProperties properties, PlatformTransactionManager transactionManager) {
         this.calls = calls;
         this.guard = guard;
         this.locks = locks;
@@ -72,6 +73,7 @@ public class CallService {
         this.publisher = publisher;
         this.presence = presence;
         this.notifier = notifier;
+        this.groupCalls = groupCalls;
         this.properties = properties;
         this.tx = new TransactionTemplate(transactionManager);
     }
@@ -81,7 +83,7 @@ public class CallService {
     public CallView start(UUID userId, UUID conversationId, CallKind kind, String device) {
         Access access = guard.require(conversationId, userId);
         if (access.conversation().isGroup()) {
-            throw ApiException.badRequest("group_calls_unsupported", "Calls are available in direct conversations only");
+            throw ApiException.badRequest("group_calls_unsupported", "Update Messagi to call a group: reload the page");
         }
         UUID calleeId = participants.findActiveUserIds(conversationId).stream()
                 .filter(id -> !id.equals(userId)).findFirst()
@@ -99,6 +101,12 @@ public class CallService {
             if (live.isParty(userId)) {
                 throw ApiException.conflict("already_in_call", "You are already in a call. End it before starting another");
             }
+            throw ApiException.conflict("callee_busy", "This person is on another call");
+        }
+        if (groupCalls.isInCall(userId)) {
+            throw ApiException.conflict("already_in_call", "You are already in a call. End it before starting another");
+        }
+        if (groupCalls.isBusy(calleeId)) {
             throw ApiException.conflict("callee_busy", "This person is on another call");
         }
         Call call = calls.saveAndFlush(new Call(conversation, userId, calleeId, kind, device));

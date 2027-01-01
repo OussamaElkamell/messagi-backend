@@ -2,6 +2,7 @@ package com.universal.messenger.conversation.web;
 
 import com.universal.messenger.conversation.internal.CallService;
 import com.universal.messenger.conversation.internal.ConversationService;
+import com.universal.messenger.conversation.internal.GroupCallService;
 import com.universal.messenger.shared.error.ApiException;
 import com.universal.messenger.shared.ratelimit.RateLimiter;
 import java.security.Principal;
@@ -32,11 +33,14 @@ class ConversationSocketController {
 
     private final ConversationService conversations;
     private final CallService calls;
+    private final GroupCallService groupCalls;
     private final RateLimiter rateLimiter;
 
-    ConversationSocketController(ConversationService conversations, CallService calls, RateLimiter rateLimiter) {
+    ConversationSocketController(ConversationService conversations, CallService calls, GroupCallService groupCalls,
+            RateLimiter rateLimiter) {
         this.conversations = conversations;
         this.calls = calls;
+        this.groupCalls = groupCalls;
         this.rateLimiter = rateLimiter;
     }
 
@@ -70,15 +74,33 @@ class ConversationSocketController {
         if (frame == null || frame.callId() == null || frame.type() == null) {
             return;
         }
-        if ((frame.sdp() != null && frame.sdp().length() > MAX_SDP)
-                || (frame.candidate() != null && frame.candidate().length() > MAX_CANDIDATE)
-                || (frame.sdpMid() != null && frame.sdpMid().length() > 64)) {
-            throw ApiException.badRequest("signal_too_large", "Signal too large");
-        }
+        checkSize(frame.sdp(), frame.candidate(), frame.sdpMid());
         UUID userId = UUID.fromString(principal.getName());
         rateLimiter.check("call-signal", userId.toString(), 300, Duration.ofSeconds(10));
         calls.relay(userId, frame.callId(), frame.device(), frame.type(), frame.sdp(), frame.candidate(), frame.sdpMid(),
                 frame.sdpMLineIndex());
+    }
+
+    /** The same between two people of a group call; {@code toUserId} says which one. */
+    @MessageMapping("group-calls.signal")
+    void groupCallSignal(Principal principal, @Payload GroupSignalFrame frame) {
+        if (frame == null || frame.callId() == null || frame.type() == null || frame.toUserId() == null || frame.device() == null
+                || frame.link() == null || frame.link().length() > 64) {
+            return;
+        }
+        checkSize(frame.sdp(), frame.candidate(), frame.sdpMid());
+        UUID userId = UUID.fromString(principal.getName());
+        // Joining a full call sets up seven connections at once, each with a couple of dozen candidates.
+        rateLimiter.check("group-call-signal", userId.toString(), 800, Duration.ofSeconds(10));
+        groupCalls.relay(userId, frame.callId(), frame.device(), frame.toUserId(), frame.link(), frame.type(), frame.sdp(),
+                frame.candidate(), frame.sdpMid(), frame.sdpMLineIndex());
+    }
+
+    private static void checkSize(String sdp, String candidate, String sdpMid) {
+        if ((sdp != null && sdp.length() > MAX_SDP) || (candidate != null && candidate.length() > MAX_CANDIDATE)
+                || (sdpMid != null && sdpMid.length() > 64)) {
+            throw ApiException.badRequest("signal_too_large", "Signal too large");
+        }
     }
 
     @MessageExceptionHandler
@@ -96,6 +118,10 @@ class ConversationSocketController {
 
     record SignalFrame(UUID callId, String device, String type, String sdp, String candidate, String sdpMid,
             Integer sdpMLineIndex) {
+    }
+
+    record GroupSignalFrame(UUID callId, String device, UUID toUserId, String link, String type, String sdp, String candidate,
+            String sdpMid, Integer sdpMLineIndex) {
     }
 
     record DeliveredFrame(List<Receipt> receipts) {

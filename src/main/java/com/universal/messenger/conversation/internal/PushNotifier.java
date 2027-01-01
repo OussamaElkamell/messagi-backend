@@ -2,6 +2,7 @@ package com.universal.messenger.conversation.internal;
 
 import com.universal.messenger.conversation.internal.Views.AttachmentView;
 import com.universal.messenger.conversation.internal.Views.CallView;
+import com.universal.messenger.conversation.internal.Views.GroupCallView;
 import com.universal.messenger.conversation.internal.Views.MessageView;
 import com.universal.messenger.push.PushMessage;
 import com.universal.messenger.push.PushPreferences;
@@ -35,6 +36,7 @@ class PushNotifier {
     private final ParticipantRepository participants;
     private final MessageRepository messages;
     private final CallRepository calls;
+    private final GroupCallMemberRepository groupCallMembers;
     private final CallProperties callProperties;
     private final Duration messageDelay;
     private final Duration ringInterval;
@@ -42,7 +44,7 @@ class PushNotifier {
             daemon("push-timer-"));
 
     PushNotifier(PushService push, ConversationRepository conversations, ParticipantRepository participants,
-            MessageRepository messages, CallRepository calls, CallProperties callProperties,
+            MessageRepository messages, CallRepository calls, GroupCallMemberRepository groupCallMembers, CallProperties callProperties,
             @Value("${app.push.message-delay:3s}") Duration messageDelay,
             @Value("${app.push.ring-interval:12s}") Duration ringInterval) {
         this.push = push;
@@ -50,6 +52,7 @@ class PushNotifier {
         this.participants = participants;
         this.messages = messages;
         this.calls = calls;
+        this.groupCallMembers = groupCallMembers;
         this.callProperties = callProperties;
         this.messageDelay = messageDelay;
         this.ringInterval = ringInterval;
@@ -124,6 +127,42 @@ class PushNotifier {
     private static PushMessage callMessage(String type, CallView call, String body, Duration ttl) {
         return new PushMessage(type, call.caller().displayName(), body, url(call.organizationId(), call.conversationId()),
                 "call:" + call.id(), ttl, true, call.id().toString().replace("-", ""));
+    }
+
+    /** A group call rings these people's devices, each until they join or decline. */
+    void ringing(GroupCallView call, List<UUID> people) {
+        afterCommit(() -> ring(call, people));
+    }
+
+    private void ring(GroupCallView call, List<UUID> people) {
+        if (people.isEmpty()) {
+            return;
+        }
+        sendAboutCall(people, groupCallMessage("call", call, call.starter().displayName()
+                + (call.kind() == CallKind.VIDEO ? " started a video call" : " started a voice call"), callProperties.ringTimeout()));
+        later(ringInterval, () -> ring(call, groupCallMembers.findByCallId(call.id()).stream()
+                .filter(m -> m.is(GroupCallState.RINGING)).map(GroupCallMember::getUserId).toList()));
+    }
+
+    void ringingEnded(GroupCallView call, List<UUID> people, boolean missed) {
+        if (!people.isEmpty()) {
+            afterCommit(() -> sendAboutCall(people, missed
+                    ? groupCallMessage("call-missed", call, call.kind() == CallKind.VIDEO ? "Missed group video call" : "Missed group voice call",
+                            Duration.ofDays(1))
+                    : groupCallMessage("call-closed", call, "Call answered or declined", callProperties.ringTimeout())));
+        }
+    }
+
+    private void sendAboutCall(List<UUID> people, PushMessage message) {
+        later(Duration.ZERO, () -> {
+            Map<UUID, PushPreferences> wanted = push.preferences(people);
+            push.send(people.stream().filter(id -> wanted.get(id).calls()).toList(), message);
+        });
+    }
+
+    private static PushMessage groupCallMessage(String type, GroupCallView call, String body, Duration ttl) {
+        return new PushMessage(type, call.title(), body, url(call.organizationId(), call.conversationId()),
+                "group-call:" + call.id(), ttl, true, call.id().toString().replace("-", ""));
     }
 
     private static String url(UUID organizationId, UUID conversationId) {

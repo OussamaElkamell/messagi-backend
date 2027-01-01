@@ -1,5 +1,6 @@
 package com.universal.messenger.conversation.internal;
 
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
 import java.util.List;
@@ -11,6 +12,7 @@ import org.springframework.validation.annotation.Validated;
  * STUN lets a browser learn its public address; TURN relays media when no direct path exists
  * (strict NATs, corporate firewalls). TURN credentials are minted per user with the shared secret
  * of a coturn server running {@code use-auth-secret}: short-lived, nothing stored.
+ * In a group call each browser sends its sound and picture to every other one, hence the limits.
  */
 @Validated
 @ConfigurationProperties(prefix = "app.calls")
@@ -20,7 +22,9 @@ public record CallProperties(
         List<String> stunUrls,
         List<String> turnUrls,
         String turnSecret,
-        @NotNull Duration turnCredentialTtl) {
+        @NotNull Duration turnCredentialTtl,
+        @Min(2) int groupVideoLimit,
+        @Min(2) int groupAudioLimit) {
 
     public CallProperties {
         stunUrls = clean(stunUrls);
