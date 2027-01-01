@@ -1,6 +1,7 @@
 package com.universal.messenger.push;
 
 import com.universal.messenger.auth.SessionRegistry;
+import com.universal.messenger.push.internal.PushPreferencesStore;
 import com.universal.messenger.push.internal.PushSubscription;
 import com.universal.messenger.push.internal.PushSubscriptionStore;
 import com.universal.messenger.push.internal.WebPushSender;
@@ -8,6 +9,7 @@ import jakarta.annotation.PreDestroy;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -28,6 +30,7 @@ public class PushService {
     private static final Logger log = LoggerFactory.getLogger(PushService.class);
 
     private final PushSubscriptionStore subscriptions;
+    private final PushPreferencesStore preferences;
     private final SessionRegistry sessions;
     private final WebPushSender sender;
     /** Bounded: when push services are slow, new notifications are dropped rather than piling up. */
@@ -35,10 +38,16 @@ public class PushService {
             daemon("push-"),
             (task, pool) -> log.warn("Push queue is full: a notification was dropped"));
 
-    PushService(PushSubscriptionStore subscriptions, SessionRegistry sessions, WebPushSender sender) {
+    PushService(PushSubscriptionStore subscriptions, PushPreferencesStore preferences, SessionRegistry sessions, WebPushSender sender) {
         this.subscriptions = subscriptions;
+        this.preferences = preferences;
         this.sessions = sessions;
         this.sender = sender;
+    }
+
+    /** What each of these people wants to be told about. */
+    public Map<UUID, PushPreferences> preferences(Collection<UUID> userIds) {
+        return preferences.find(userIds);
     }
 
     public void send(Collection<UUID> userIds, PushMessage message) {

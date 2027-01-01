@@ -24,5 +24,8 @@ public interface ObjectStorage {
     /** The first {@code length} bytes (fewer if the object is shorter), used to verify file signatures. */
     byte[] readHead(String key, int length);
 
+    /** Copies an object to a new key without the bytes passing through the browser. */
+    void copy(String fromKey, String toKey);
+
     void delete(String key);
 }

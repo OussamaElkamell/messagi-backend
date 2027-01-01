@@ -57,14 +57,21 @@ public class AttachmentService {
 
     @Transactional
     public Prepared prepare(UUID userId, UUID conversationId, String fileName, String contentType, long size,
-            Integer width, Integer height) {
+            Integer width, Integer height, Voice voice) {
         ConversationGuard.Access access = guard.require(conversationId, userId);
         rateLimiter.check("attachment-upload", userId.toString(), 60, Duration.ofMinutes(10));
         AttachmentPolicy.Accepted accepted = policy.accept(contentType, size);
+        if (voice != null && accepted.kind() != AttachmentKind.AUDIO) {
+            throw ApiException.badRequest("not_audio", "A voice message must be an audio recording");
+        }
         boolean visual = accepted.kind() == AttachmentKind.IMAGE || accepted.kind() == AttachmentKind.VIDEO;
-        MessageAttachment attachment = attachments.save(new MessageAttachment(access.conversation(), userId,
+        MessageAttachment attachment = new MessageAttachment(access.conversation(), userId,
                 AttachmentPolicy.sanitizeFileName(fileName), accepted.contentType(), size, accepted.kind(),
-                visual ? positiveOrNull(width) : null, visual ? positiveOrNull(height) : null));
+                visual ? positiveOrNull(width) : null, visual ? positiveOrNull(height) : null);
+        if (voice != null) {
+            attachment.voice(voice.durationMs(), voice.waveform());
+        }
+        attachments.save(attachment);
         UploadTarget upload = storage.presignUpload(attachment.getObjectKey(), attachment.getContentType(), size, props.uploadUrlTtl());
         return new Prepared(views.attachment(attachment), upload);
     }
@@ -130,6 +137,10 @@ public class AttachmentService {
 
     private static Integer positiveOrNull(Integer v) {
         return v != null && v > 0 && v <= 20_000 ? v : null;
+    }
+
+    /** A recording made in the app: its length, and its loudness over time as digits 0-9. */
+    public record Voice(int durationMs, String waveform) {
     }
 
     public record Prepared(AttachmentView attachment, UploadTarget upload) {

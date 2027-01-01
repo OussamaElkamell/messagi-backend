@@ -4,14 +4,17 @@ import com.universal.messenger.conversation.internal.AttachmentKind;
 import com.universal.messenger.conversation.internal.AttachmentService;
 import com.universal.messenger.conversation.internal.AttachmentService.Prepared;
 import com.universal.messenger.conversation.internal.AttachmentService.SharedPage;
+import com.universal.messenger.conversation.internal.AttachmentService.Voice;
 import com.universal.messenger.conversation.internal.Views.AttachmentView;
 import com.universal.messenger.shared.api.ApiResponse;
 import com.universal.messenger.shared.security.AuthUser;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import java.util.HashMap;
@@ -45,7 +48,8 @@ class AttachmentController {
     @Operation(summary = "Start an upload: returns the attachment and a signed URL to PUT the bytes to")
     ApiResponse<Prepared> prepare(AuthUser user, @PathVariable UUID conversationId, @Valid @RequestBody PrepareRequest body) {
         return ApiResponse.of(attachments.prepare(user.id(), conversationId, body.fileName(), body.contentType(), body.size(),
-                body.width(), body.height()));
+                body.width(), body.height(),
+                body.voice() == null ? null : new Voice(body.voice().durationMs(), body.voice().waveform())));
     }
 
     @PostMapping("/attachments/{attachmentId}/complete")
@@ -66,6 +70,11 @@ class AttachmentController {
     }
 
     record PrepareRequest(@NotBlank @Size(max = 255) String fileName, @NotBlank @Size(max = 127) String contentType,
-            @NotNull @Positive Long size, Integer width, Integer height) {
+            @NotNull @Positive Long size, Integer width, Integer height, @Valid VoiceRequest voice) {
+    }
+
+    /** Sent for voice messages only. */
+    record VoiceRequest(@NotNull @Positive @Max(3_600_000) Integer durationMs,
+            @NotNull @Pattern(regexp = "^[0-9]{1,64}$", message = "must be 1-64 digits") String waveform) {
     }
 }

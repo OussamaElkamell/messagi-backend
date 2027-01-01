@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +35,8 @@ public class MessageService {
     static final int MAX_BODY = 4000;
     static final int MAX_ATTACHMENTS = 10;
     static final int MAX_PAGE = 100;
+    static final int MAX_PINS = 50;
+    static final int MAX_FORWARD_TARGETS = 10;
 
     private static final Logger log = LoggerFactory.getLogger(MessageService.class);
 
@@ -42,6 +45,7 @@ public class MessageService {
     private final ParticipantRepository participants;
     private final MessageRepository messages;
     private final AttachmentRepository attachments;
+    private final ReactionStore reactions;
     private final ViewAssembler views;
     private final ConversationEvents events;
     private final PushNotifier notifier;
@@ -51,13 +55,14 @@ public class MessageService {
     private final JsonMapper json;
 
     MessageService(ConversationGuard guard, ConversationLocks locks, ParticipantRepository participants,
-            MessageRepository messages, AttachmentRepository attachments, ViewAssembler views, ConversationEvents events,
-            PushNotifier notifier, UserService users, RateLimiter rateLimiter, ObjectStorage storage, JsonMapper json) {
+            MessageRepository messages, AttachmentRepository attachments, ReactionStore reactions,
+            ViewAssembler views, ConversationEvents events, PushNotifier notifier, UserService users, RateLimiter rateLimiter, ObjectStorage storage, JsonMapper json) {
         this.guard = guard;
         this.locks = locks;
         this.participants = participants;
         this.messages = messages;
         this.attachments = attachments;
+        this.reactions = reactions;
         this.views = views;
         this.events = events;
         this.notifier = notifier;
@@ -115,9 +120,7 @@ public class MessageService {
         if (attachmentIds.size() > MAX_ATTACHMENTS) {
             throw ApiException.badRequest("too_many_attachments", "Attach at most " + MAX_ATTACHMENTS + " files per message");
         }
-        if (!access.conversation().isGroup()) {
-            requireCanMessagePartner(userId, conversationId);
-        }
+        requireCanWrite(userId, access.conversation());
 
         Conversation conversation = locks.lock(conversationId);
         UUID replyToId = null;
@@ -132,16 +135,136 @@ public class MessageService {
         long seq = conversation.allocateSeq(now);
         Message message = messages.save(Message.user(conversation, seq, userId, body, replyToId, command.clientMessageId()));
         files.forEach(f -> f.attachTo(message.getId()));
-        messages.flush();
+        return new SendResult(announce(message, access.me()), true);
+    }
 
+    /** What follows storing any new message from a person: receipts, live updates, notifications. */
+    private MessageView announce(Message message, ConversationParticipant sender) {
+        UUID conversationId = message.getConversationId();
+        messages.flush();
         participants.unarchiveAll(conversationId);
-        participants.advanceRead(conversationId, userId, seq);
-        locks.reread(access.me());
+        participants.advanceRead(conversationId, sender.getUserId(), message.getSeq());
+        locks.reread(sender);
 
         MessageView view = views.message(message);
         events.messageCreated(conversationId, view);
         notifier.messageCreated(view);
-        return new SendResult(view, true);
+        return view;
+    }
+
+    /**
+     * Sends a copy of a message, with its files, to other conversations of the same organization: all of
+     * them or none. Each target has its own client id, so a retry never sends twice.
+     */
+    @Transactional
+    public List<MessageView> forward(UUID userId, UUID conversationId, UUID messageId, List<ForwardTarget> targets) {
+        ConversationGuard.Access from = guard.require(conversationId, userId);
+        Message source = userMessage(conversationId, messageId);
+        if (targets.size() > MAX_FORWARD_TARGETS
+                || targets.stream().map(ForwardTarget::conversationId).distinct().count() != targets.size()) {
+            throw ApiException.badRequest("invalid_targets", "Forward to at most " + MAX_FORWARD_TARGETS + " different conversations");
+        }
+        rateLimiter.check("message-forward", userId.toString(), 20, Duration.ofMinutes(1));
+        List<MessageAttachment> files = attachments.findByMessageIdInOrderByCreatedAtAsc(List.of(messageId));
+        List<String> copied = new ArrayList<>();
+        afterRollback(() -> copied.forEach(this::deleteObjectQuietly));
+        List<MessageView> sent = new ArrayList<>();
+        // Always locked in the same order, so two people forwarding at once can't block each other.
+        for (ForwardTarget target : targets.stream().sorted(Comparator.comparing(ForwardTarget::conversationId)).toList()) {
+            ConversationGuard.Access to = guard.require(target.conversationId(), userId);
+            if (!to.conversation().getOrganizationId().equals(from.conversation().getOrganizationId())) {
+                throw ConversationGuard.notFound();
+            }
+            Optional<Message> existing = messages.findBySenderUserIdAndClientMessageId(userId, target.clientMessageId());
+            if (existing.isPresent()) {
+                if (!existing.get().getConversationId().equals(target.conversationId())) {
+                    throw ApiException.conflict("duplicate_client_message_id", "This message id was already used");
+                }
+                sent.add(views.message(existing.get()));
+                continue;
+            }
+            requireCanWrite(userId, to.conversation());
+            Conversation conversation = locks.lock(target.conversationId());
+            Message message = messages.save(Message.forwarded(conversation, conversation.allocateSeq(Instant.now()), userId,
+                    source.getBody(), target.clientMessageId()));
+            for (MessageAttachment file : files) {
+                MessageAttachment copy = file.copyTo(conversation, userId, message.getId());
+                copied.add(copy.getObjectKey());
+                storage.copy(file.getObjectKey(), copy.getObjectKey());
+                attachments.save(copy);
+            }
+            sent.add(announce(message, to.me()));
+        }
+        return sent;
+    }
+
+    /** {@code emoji} null takes the caller's reaction back. */
+    @Transactional
+    public MessageView react(UUID userId, UUID conversationId, UUID messageId, String emoji) {
+        ConversationGuard.Access access = guard.require(conversationId, userId);
+        rateLimiter.check("message-react", userId.toString(), 60, Duration.ofMinutes(1));
+        if (emoji != null) {
+            if (!Emoji.isEmoji(emoji)) {
+                throw ApiException.badRequest("invalid_emoji", "React with an emoji");
+            }
+            requireCanWrite(userId, access.conversation());
+        }
+        // One at a time per conversation, so the last update sent has everyone's reaction.
+        locks.lock(conversationId);
+        Message message = userMessage(conversationId, messageId);
+        if (emoji == null) {
+            reactions.remove(messageId, userId);
+        } else {
+            reactions.set(messageId, userId, emoji);
+        }
+        return announceUpdate(message);
+    }
+
+    @Transactional
+    public MessageView pin(UUID userId, UUID conversationId, UUID messageId, boolean pinned) {
+        ConversationGuard.Access access = guard.require(conversationId, userId);
+        requireCanWrite(userId, access.conversation());
+        locks.lock(conversationId);
+        Message message = userMessage(conversationId, messageId);
+        if (pinned && message.getPinnedAt() == null) {
+            if (messages.findByConversationIdAndPinnedAtIsNotNullOrderByPinnedAtDesc(conversationId).size() >= MAX_PINS) {
+                throw ApiException.conflict("too_many_pins", "Unpin a message first: a conversation can have " + MAX_PINS);
+            }
+            message.pin(userId, Instant.now());
+        } else if (!pinned) {
+            message.unpin();
+        }
+        return announceUpdate(message);
+    }
+
+    /** Most recently pinned first. */
+    @Transactional(readOnly = true)
+    public List<MessageView> pins(UUID userId, UUID conversationId) {
+        guard.require(conversationId, userId);
+        return views.messages(messages.findByConversationIdAndPinnedAtIsNotNullOrderByPinnedAtDesc(conversationId));
+    }
+
+    private MessageView announceUpdate(Message message) {
+        messages.flush();
+        MessageView view = views.message(message);
+        events.messageUpdated(message.getConversationId(), view);
+        return view;
+    }
+
+    private void requireCanWrite(UUID userId, Conversation conversation) {
+        if (!conversation.isGroup()) {
+            requireCanMessagePartner(userId, conversation.getId());
+        }
+    }
+
+    private Message userMessage(UUID conversationId, UUID messageId) {
+        Message message = messages.findByIdAndConversationId(messageId, conversationId)
+                .filter(m -> m.getKind() == MessageKind.USER)
+                .orElseThrow(() -> ApiException.notFound("message_not_found", "Message not found"));
+        if (message.isDeleted()) {
+            throw ApiException.conflict("message_deleted", "This message was deleted");
+        }
+        return message;
     }
 
     @Transactional
@@ -153,10 +276,7 @@ public class MessageService {
             throw ApiException.badRequest("empty_message", "A message can't be empty");
         }
         message.edit(body, Instant.now());
-        messages.flush();
-        MessageView view = views.message(message);
-        events.messageUpdated(conversationId, view);
-        return view;
+        return announceUpdate(message);
     }
 
     /** Deletes for everyone: the text goes, files are removed from storage, a tombstone keeps its place. */
@@ -167,12 +287,10 @@ public class MessageService {
         message.delete(Instant.now());
         List<MessageAttachment> files = attachments.findByMessageId(messageId);
         attachments.deleteAll(files);
+        reactions.removeAll(messageId);
         List<String> keys = files.stream().map(MessageAttachment::getObjectKey).toList();
         afterCommit(() -> keys.forEach(this::deleteObjectQuietly));
-        messages.flush();
-        MessageView view = views.message(message);
-        events.messageUpdated(conversationId, view);
-        return view;
+        return announceUpdate(message);
     }
 
     /** Appends a system message (group created, member added...) inside the caller's transaction. */
@@ -259,6 +377,17 @@ public class MessageService {
         }
     }
 
+    private static void afterRollback(Runnable action) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status != STATUS_COMMITTED) {
+                    action.run();
+                }
+            }
+        });
+    }
+
     private static void afterCommit(Runnable action) {
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -273,6 +402,9 @@ public class MessageService {
     }
 
     public record SendCommand(String clientMessageId, String body, UUID replyToId, List<UUID> attachmentIds) {
+    }
+
+    public record ForwardTarget(UUID conversationId, String clientMessageId) {
     }
 
     public record SendResult(MessageView message, boolean created) {

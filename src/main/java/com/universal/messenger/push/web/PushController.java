@@ -1,7 +1,9 @@
 package com.universal.messenger.push.web;
 
 import com.universal.messenger.push.PushMessage;
+import com.universal.messenger.push.PushPreferences;
 import com.universal.messenger.push.PushService;
+import com.universal.messenger.push.internal.PushPreferencesStore;
 import com.universal.messenger.push.internal.PushEndpoints;
 import com.universal.messenger.push.internal.PushSubscriptionStore;
 import com.universal.messenger.push.internal.VapidKeys;
@@ -16,10 +18,12 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -32,12 +36,15 @@ class PushController {
 
     private final VapidKeys keys;
     private final PushSubscriptionStore subscriptions;
+    private final PushPreferencesStore preferences;
     private final PushService push;
     private final RateLimiter rateLimiter;
 
-    PushController(VapidKeys keys, PushSubscriptionStore subscriptions, PushService push, RateLimiter rateLimiter) {
+    PushController(VapidKeys keys, PushSubscriptionStore subscriptions, PushPreferencesStore preferences,
+            PushService push, RateLimiter rateLimiter) {
         this.keys = keys;
         this.subscriptions = subscriptions;
+        this.preferences = preferences;
         this.push = push;
         this.rateLimiter = rateLimiter;
     }
@@ -67,6 +74,20 @@ class PushController {
         subscriptions.deleteOwn(user.id(), body.endpoint());
     }
 
+    @GetMapping("/preferences")
+    @Operation(summary = "What the caller wants to be notified about, on all their devices")
+    ApiResponse<PushPreferences> preferences(AuthUser user) {
+        return ApiResponse.of(preferences.find(List.of(user.id())).get(user.id()));
+    }
+
+    @PutMapping("/preferences")
+    @Operation(summary = "Change what the caller is notified about")
+    ApiResponse<PushPreferences> savePreferences(AuthUser user, @Valid @RequestBody PreferencesRequest body) {
+        PushPreferences chosen = new PushPreferences(body.directMessages(), body.groupMessages(), body.calls(), body.showPreview());
+        preferences.save(user.id(), chosen);
+        return ApiResponse.of(chosen);
+    }
+
     @PostMapping("/test")
     @ResponseStatus(HttpStatus.ACCEPTED)
     @Operation(summary = "Send a test notification to this device")
@@ -81,6 +102,10 @@ class PushController {
             throw ApiException.conflict("session_unknown", "Reload the page and try again");
         }
         return user.sessionId();
+    }
+
+    record PreferencesRequest(@NotNull Boolean directMessages, @NotNull Boolean groupMessages, @NotNull Boolean calls,
+            @NotNull Boolean showPreview) {
     }
 
     record PublicKey(String publicKey) {

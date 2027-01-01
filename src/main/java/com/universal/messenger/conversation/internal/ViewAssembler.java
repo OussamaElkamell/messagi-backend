@@ -6,6 +6,7 @@ import com.universal.messenger.conversation.internal.Views.ConversationView;
 import com.universal.messenger.conversation.internal.Views.MessagePreview;
 import com.universal.messenger.conversation.internal.Views.MessageView;
 import com.universal.messenger.conversation.internal.Views.ParticipantView;
+import com.universal.messenger.conversation.internal.Views.ReactionView;
 import com.universal.messenger.conversation.internal.Views.ReplyPreview;
 import com.universal.messenger.conversation.internal.Views.UserRef;
 import com.universal.messenger.storage.ObjectStorage;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -37,16 +39,18 @@ class ViewAssembler {
     private final ParticipantRepository participants;
     private final MessageRepository messages;
     private final AttachmentRepository attachments;
+    private final ReactionStore reactions;
     private final UserService users;
     private final ObjectStorage storage;
     private final AttachmentProperties attachmentProps;
     private final JsonMapper json;
 
     ViewAssembler(ParticipantRepository participants, MessageRepository messages, AttachmentRepository attachments,
-            UserService users, ObjectStorage storage, AttachmentProperties attachmentProps, JsonMapper json) {
+            ReactionStore reactions, UserService users, ObjectStorage storage, AttachmentProperties attachmentProps, JsonMapper json) {
         this.participants = participants;
         this.messages = messages;
         this.attachments = attachments;
+        this.reactions = reactions;
         this.users = users;
         this.storage = storage;
         this.attachmentProps = attachmentProps;
@@ -134,7 +138,11 @@ class ViewAssembler {
         Map<UUID, List<MessageAttachment>> files = attachments.findByMessageIdInOrderByCreatedAtAsc(messageIds).stream()
                 .collect(Collectors.groupingBy(MessageAttachment::getMessageId));
 
+        Map<UUID, List<ReactionStore.Reaction>> reacted = reactions.findByMessages(list.stream().map(Message::getId).toList())
+                .stream().collect(Collectors.groupingBy(ReactionStore.Reaction::messageId));
+
         Set<UUID> userIds = new HashSet<>();
+        reacted.values().forEach(rs -> rs.forEach(r -> userIds.add(r.userId())));
         list.forEach(m -> addIfPresent(userIds, m.getSenderUserId()));
         replies.values().forEach(m -> addIfPresent(userIds, m.getSenderUserId()));
         Map<UUID, UserSummary> profiles = users.getSummaries(userIds);
@@ -149,9 +157,22 @@ class ViewAssembler {
                     sender == null ? null : new UserRef(sender.id(), sender.displayName(), sender.avatarUrl()),
                     m.getBody(), m.getSystemEvent(), systemData(m),
                     reply == null ? null : replyPreview(reply, files.getOrDefault(reply.getId(), List.of()), profiles),
-                    attachmentViews, m.getClientMessageId(), m.getCreatedAt(), m.getEditedAt(), m.isDeleted()));
+                    attachmentViews, m.getClientMessageId(), m.getCreatedAt(), m.getEditedAt(), m.isDeleted(),
+                    m.isForwarded(), m.getPinnedAt(), reactionViews(reacted.getOrDefault(m.getId(), List.of()), profiles)));
         }
         return views;
+    }
+
+    private static List<ReactionView> reactionViews(List<ReactionStore.Reaction> list, Map<UUID, UserSummary> profiles) {
+        Map<String, List<UserRef>> byEmoji = new LinkedHashMap<>();
+        for (ReactionStore.Reaction r : list) {
+            UserSummary user = profiles.get(r.userId());
+            if (user != null) {
+                byEmoji.computeIfAbsent(r.emoji(), e -> new ArrayList<>())
+                        .add(new UserRef(user.id(), user.displayName(), user.avatarUrl()));
+            }
+        }
+        return byEmoji.entrySet().stream().map(e -> new ReactionView(e.getKey(), e.getValue())).toList();
     }
 
     /** Attachment metadata with a short-lived signed download URL (READY files only). */
@@ -161,7 +182,7 @@ class ViewAssembler {
                         AttachmentPolicy.inlineDisplay(a.getKind()), attachmentProps.downloadUrlTtl())
                 : null;
         return new AttachmentView(a.getId(), a.getKind(), a.getFileName(), a.getContentType(), a.getSizeBytes(),
-                a.getWidth(), a.getHeight(), url);
+                a.getWidth(), a.getHeight(), url, a.getDurationMs(), a.getWaveform());
     }
 
     private static ParticipantView participant(ConversationParticipant p, UserSummary profile) {
@@ -177,13 +198,18 @@ class ViewAssembler {
         return new MessagePreview(m.getId(), m.getSeq(), m.getKind(), m.getSenderUserId(),
                 sender == null ? null : sender.displayName(), truncate(m.getBody()), m.getSystemEvent(), systemData(m),
                 m.isDeleted() ? 0 : files.size(), m.isDeleted() || files.isEmpty() ? null : files.get(0).getKind(),
-                m.isDeleted(), m.getCreatedAt());
+                voice(m, files), m.isDeleted(), m.getCreatedAt());
     }
 
     private static ReplyPreview replyPreview(Message m, List<MessageAttachment> files, Map<UUID, UserSummary> profiles) {
         UserSummary sender = m.getSenderUserId() == null ? null : profiles.get(m.getSenderUserId());
-        return new ReplyPreview(m.getId(), m.getSenderUserId(), sender == null ? null : sender.displayName(),
-                truncate(m.getBody()), m.isDeleted(), m.isDeleted() || files.isEmpty() ? null : files.get(0).getKind());
+        return new ReplyPreview(m.getId(), m.getSeq(), m.getSenderUserId(), sender == null ? null : sender.displayName(),
+                truncate(m.getBody()), m.isDeleted(), m.isDeleted() || files.isEmpty() ? null : files.get(0).getKind(),
+                voice(m, files));
+    }
+
+    private static boolean voice(Message m, List<MessageAttachment> files) {
+        return !m.isDeleted() && !files.isEmpty() && files.get(0).isVoice();
     }
 
     private JsonNode systemData(Message m) {

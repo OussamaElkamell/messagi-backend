@@ -53,6 +53,15 @@ public class Message extends BaseEntity {
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
+    @Column(nullable = false, updatable = false)
+    private boolean forwarded;
+
+    @Column(name = "pinned_at")
+    private Instant pinnedAt;
+
+    @Column(name = "pinned_by")
+    private UUID pinnedBy;
+
     protected Message() {
     }
 
@@ -66,6 +75,12 @@ public class Message extends BaseEntity {
         m.body = body;
         m.replyToId = replyToId;
         m.clientMessageId = clientMessageId;
+        return m;
+    }
+
+    static Message forwarded(Conversation conversation, long seq, UUID senderId, String body, String clientMessageId) {
+        Message m = user(conversation, seq, senderId, body, null, clientMessageId);
+        m.forwarded = true;
         return m;
     }
 
@@ -89,6 +104,17 @@ public class Message extends BaseEntity {
     void delete(Instant now) {
         this.body = null;
         this.deletedAt = now;
+        unpin();
+    }
+
+    void pin(UUID userId, Instant now) {
+        this.pinnedAt = now;
+        this.pinnedBy = userId;
+    }
+
+    void unpin() {
+        this.pinnedAt = null;
+        this.pinnedBy = null;
     }
 
     public boolean isDeleted() {
@@ -141,5 +167,13 @@ public class Message extends BaseEntity {
 
     public Instant getDeletedAt() {
         return deletedAt;
+    }
+
+    public boolean isForwarded() {
+        return forwarded;
+    }
+
+    public Instant getPinnedAt() {
+        return pinnedAt;
     }
 }

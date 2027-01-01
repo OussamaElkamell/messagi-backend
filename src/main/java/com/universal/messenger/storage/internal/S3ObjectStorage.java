@@ -104,6 +104,11 @@ class S3ObjectStorage implements ObjectStorage, AutoCloseable {
     }
 
     @Override
+    public void copy(String fromKey, String toKey) {
+        client.copyObject(r -> r.sourceBucket(bucket).sourceKey(fromKey).destinationBucket(bucket).destinationKey(toKey));
+    }
+
+    @Override
     public void delete(String key) {
         client.deleteObject(r -> r.bucket(bucket).key(key));
     }

@@ -19,20 +19,25 @@ public final class Views {
     }
 
     public record AttachmentView(UUID id, AttachmentKind kind, String fileName, String contentType, long size,
-            Integer width, Integer height, String url) {
+            Integer width, Integer height, String url, Integer durationMs, String waveform) {
     }
 
-    public record ReplyPreview(UUID id, UUID senderId, String senderName, String body, boolean deleted,
-            AttachmentKind attachmentKind) {
+    public record ReplyPreview(UUID id, long seq, UUID senderId, String senderName, String body, boolean deleted,
+            AttachmentKind attachmentKind, boolean voice) {
+    }
+
+    /** One emoji on a message, and who chose it. */
+    public record ReactionView(String emoji, List<UserRef> users) {
     }
 
     public record MessageView(UUID id, UUID conversationId, long seq, MessageKind kind, UserRef sender, String body,
             String systemEvent, JsonNode systemData, ReplyPreview replyTo, List<AttachmentView> attachments,
-            String clientMessageId, Instant createdAt, Instant editedAt, boolean deleted) {
+            String clientMessageId, Instant createdAt, Instant editedAt, boolean deleted, boolean forwarded,
+            Instant pinnedAt, List<ReactionView> reactions) {
     }
 
     public record MessagePreview(UUID id, long seq, MessageKind kind, UUID senderId, String senderName, String body,
-            String systemEvent, JsonNode systemData, int attachmentCount, AttachmentKind attachmentKind, boolean deleted,
+            String systemEvent, JsonNode systemData, int attachmentCount, AttachmentKind attachmentKind, boolean voice, boolean deleted,
             Instant createdAt) {
     }
 

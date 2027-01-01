@@ -4,10 +4,12 @@ import com.universal.messenger.conversation.internal.Views.AttachmentView;
 import com.universal.messenger.conversation.internal.Views.CallView;
 import com.universal.messenger.conversation.internal.Views.MessageView;
 import com.universal.messenger.push.PushMessage;
+import com.universal.messenger.push.PushPreferences;
 import com.universal.messenger.push.PushService;
 import jakarta.annotation.PreDestroy;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -70,10 +72,19 @@ class PushNotifier {
                 .filter(id -> !id.equals(message.sender().id())).toList();
         String sender = message.sender().displayName();
         String text = text(message);
-        push.send(recipients, new PushMessage("message", conversation.isGroup() ? conversation.getTitle() : sender,
-                conversation.isGroup() ? sender + ": " + text : text,
+        Map<UUID, PushPreferences> wanted = push.preferences(recipients);
+        List<UUID> interested = recipients.stream().filter(id -> conversation.isGroup() ? wanted.get(id).groupMessages()
+                : wanted.get(id).directMessages()).toList();
+        push.send(interested.stream().filter(id -> wanted.get(id).showPreview()).toList(),
+                messagePush(conversation, sender, conversation.isGroup() ? sender + ": " + text : text));
+        push.send(interested.stream().filter(id -> !wanted.get(id).showPreview()).toList(),
+                messagePush(conversation, sender, "New message"));
+    }
+
+    private static PushMessage messagePush(Conversation conversation, String sender, String body) {
+        return new PushMessage("message", conversation.isGroup() ? conversation.getTitle() : sender, body,
                 url(conversation.getOrganizationId(), conversation.getId()), "conversation:" + conversation.getId(),
-                Duration.ofDays(1), true, null));
+                Duration.ofDays(1), true, null);
     }
 
     /** A notification can't keep ringing, so it is repeated until the call is answered or ends. */
@@ -84,7 +95,7 @@ class PushNotifier {
     private void ring(CallView call, boolean first) {
         boolean stillRinging = first || calls.findById(call.id()).map(c -> c.getStatus() == CallStatus.RINGING).orElse(false);
         if (stillRinging) {
-            push.send(List.of(call.callee().id()), callMessage("call", call,
+            aboutCall(call, callMessage("call", call,
                     call.kind() == CallKind.VIDEO ? "Incoming video call" : "Incoming voice call",
                     callProperties.ringTimeout()));
             later(ringInterval, () -> ring(call, false));
@@ -94,10 +105,20 @@ class PushNotifier {
     /** Answered, declined or given up: devices stop showing it as ringing. */
     void ringingEnded(CallView call) {
         boolean missed = call.outcome() == CallOutcome.MISSED || call.outcome() == CallOutcome.CANCELED;
-        afterCommit(() -> push.send(List.of(call.callee().id()), missed
+        afterCommit(() -> aboutCall(call, missed
                 ? callMessage("call-missed", call, call.kind() == CallKind.VIDEO ? "Missed video call" : "Missed voice call",
                         Duration.ofDays(1))
                 : callMessage("call-closed", call, "Call answered or declined", callProperties.ringTimeout())));
+    }
+
+    /** After the caller's transaction has committed: never let a failure here reach them. */
+    private void aboutCall(CallView call, PushMessage message) {
+        UUID callee = call.callee().id();
+        later(Duration.ZERO, () -> {
+            if (push.preferences(List.of(callee)).get(callee).calls()) {
+                push.send(List.of(callee), message);
+            }
+        });
     }
 
     private static PushMessage callMessage(String type, CallView call, String body, Duration ttl) {
@@ -122,7 +143,7 @@ class PushNotifier {
         return switch (files.get(0).kind()) {
             case IMAGE -> "Sent a photo";
             case VIDEO -> "Sent a video";
-            case AUDIO -> "Sent an audio file";
+            case AUDIO -> files.get(0).durationMs() != null ? "Sent a voice message" : "Sent an audio file";
             case DOCUMENT -> "Sent a file: " + files.get(0).fileName();
         };
     }

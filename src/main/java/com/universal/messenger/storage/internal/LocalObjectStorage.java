@@ -74,6 +74,17 @@ class LocalObjectStorage implements ObjectStorage {
     }
 
     @Override
+    public void copy(String fromKey, String toKey) {
+        Path target = resolve(toKey);
+        try {
+            Files.createDirectories(target.getParent());
+            Files.copy(resolve(fromKey), target);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    @Override
     public void delete(String key) {
         try {
             Files.deleteIfExists(resolve(key));

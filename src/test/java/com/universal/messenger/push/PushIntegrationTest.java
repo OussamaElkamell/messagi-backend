@@ -6,6 +6,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -91,6 +92,28 @@ class PushIntegrationTest extends IntegrationTest {
         jdbc.update("update conversation_participants set muted = true where conversation_id = ? and user_id = ?", chat, bob.userId());
         message("Muted");
         nothingMore();
+    }
+
+    @Test
+    void peopleChooseWhatTheyAreToldAbout() throws Exception {
+        want(true, true, false);
+        message("Secret plan");
+        assertThat(json.readTree(phone.decrypt(next().body())).get("body").asString()).isEqualTo("New message");
+        want(false, true, true);
+        message("Not now");
+        nothingMore();
+        want(true, false, true);
+        startCall();
+        nothingMore();
+        message("Still here");
+        assertThat(json.readTree(phone.decrypt(next().body())).get("body").asString()).isEqualTo("Still here");
+    }
+
+    private void want(boolean direct, boolean calls, boolean preview) throws Exception {
+        mvc.perform(put("/api/v1/push/preferences")
+                .header("Authorization", bob.bearer()).contentType(MediaType.APPLICATION_JSON)
+                .content(toJson(Map.of("directMessages", direct, "groupMessages", true, "calls", calls, "showPreview", preview))))
+                .andExpect(status().isOk());
     }
 
     @Test
